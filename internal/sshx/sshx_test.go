@@ -369,3 +369,108 @@ func TestClassifyErrNoDoublePrefix(t *testing.T) {
 		t.Fatalf("已分类消息应原样透传: %q", got)
 	}
 }
+
+// TestRunScriptStalledSessionOpen 回归：对端完成 SSH 握手与认证后在 session open 阶段
+// 静默不回包（生产曾因底层 TCP 解除 deadline 且 NewSession 无 ctx 监听导致永久卡死），
+// RunScript 必须在 ctx 超时内返回并释放连接。
+func TestRunScriptStalledSessionOpen(t *testing.T) {
+	srv := startStallingSSHServer(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := RunScript(ctx, dialCred(srv.addr()), "", false, "echo hi")
+	if err == nil {
+		t.Fatal("session open 静默挂起应随 ctx 超时返回错误")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("超时返回过慢（耗时 %v），疑似存在阻塞未中断", elapsed)
+	}
+}
+
+// TestRunScriptStalledExec 回归：对端 Accept session 后在 exec request 阶段静默不回包。
+func TestRunScriptStalledExec(t *testing.T) {
+	srv := startStallingSSHServer(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := RunScript(ctx, dialCred(srv.addr()), "", false, "echo hi")
+	if err == nil {
+		t.Fatal("exec 静默挂起应随 ctx 超时返回错误")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("超时返回过慢（耗时 %v），疑似存在阻塞未中断", elapsed)
+	}
+}
+
+func startStallingSSHServer(t *testing.T, stallBeforeAccept bool) *fakeSSHServer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("生成 host key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("签名 host key: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("监听: %v", err)
+	}
+	s := &fakeSSHServer{ln: ln, hostKey: signer, user: "testuser", pass: "testpass"}
+	cfg := &ssh.ServerConfig{
+		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if conn.User() == s.user && string(password) == s.pass {
+				return nil, nil
+			}
+			return nil, errors.New("bad auth")
+		},
+	}
+	cfg.AddHostKey(signer)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		close(done)
+		_ = ln.Close()
+	})
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				sconn, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+				if err != nil {
+					return
+				}
+				defer sconn.Close()
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					if stallBeforeAccept {
+						// 故意不 Accept/Reject，阻塞客户端 NewSession 等待响应
+						select {
+						case <-done:
+							return
+						case <-time.After(10 * time.Second):
+						}
+						return
+					}
+					_, requests, err := ch.Accept()
+					if err != nil {
+						return
+					}
+					for range requests {
+						// 故意不 Reply，阻塞客户端 sess.Start 等待响应
+						select {
+						case <-done:
+							return
+						case <-time.After(10 * time.Second):
+						}
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return s
+}

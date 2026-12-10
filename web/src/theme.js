@@ -1,77 +1,123 @@
-// ============================================================
-// BeaconTower · 主题注册清单（doc/18 契约，与 web-toy/src/theme.ts 同构）
-//
-// 未来新增主题三步：
-//   1. 新目录产出 dist（Dockerfile 加阶段、main.go 加 embed 并在 registerThemes 注册）
-//   2. 本文件与 toy 端 web-toy/src/theme.ts 各加一条（两份同构，id/path 一致）
-//   3. 后端 router.go registerThemes 加一段（若作为默认主题需改默认位）
-//
-// localStorage 契约：
-//   beacontower_preferred_theme = 'toy' | 'classic'
-// ============================================================
+import { ref } from 'vue'
+
+/**
+ * 统一多主题引擎注册表（Single-Build Theme Registry）
+ *
+ * 扩展新风格只需两步：
+ *   1. 在 themes.css 中补充 html[data-theme="<id>"] Token 覆写
+ *   2. 在下方 THEMES 数组注册预览色板与描述
+ */
+export const STORAGE_KEY = 'beacontower_preferred_theme'
+export const DEFAULT_THEME_ID = 'classic'
 
 export const THEMES = [
   {
-    id: 'toy',
-    name: 'Toy Neubrutalism · 玩具新野兽派',
-    desc: '纯黑物理注塑外框、高对比度积木明黄配色、趣味像素机器人与清晰运维大字。',
-    path: '/toy/',
-    icon: '🧸',
-    current: false,
-    available: true,
-  },
-  {
     id: 'classic',
-    name: 'Sky Glass · 天空玻璃拟态',
-    desc: '经典亮色拟态界面，极光渐变背景与半透明玻璃卡片设计。',
-    path: '/',
-    icon: '🪟',
-    current: true,
-    available: true,
+    name: 'Sky Glass · 晴空玻璃',
+    subtitle: '晨曦极光背景与半透明玻璃卡，轻盈通透的经典主题',
+    badge: '默认',
+    preview: {
+      bg: 'linear-gradient(135deg, #e8f0fd 0%, #f2eefc 100%)',
+      sidebar: 'rgba(255, 255, 255, 0.72)',
+      card: 'rgba(255, 255, 255, 0.92)',
+      border: 'rgba(148, 163, 184, 0.35)',
+      accent: '#0ea5e9',
+      accent2: '#6366f1',
+      ink: '#101a2e',
+      themeColor: '#e8f0fd',
+    },
   },
   {
-    id: 'terminal',
-    name: 'Retro Terminal · 复古极客终端',
-    desc: 'CRT 扫描线、磷光绿字与全键盘驱动操作（制作中）。',
-    path: '/terminal/',
-    icon: '✨',
-    current: false,
-    available: false,
+    id: 'toy',
+    name: 'Toy Studio · 潮玩积木工坊',
+    subtitle: '暖白手账底纸搭配积木立体卡与高对比潮玩彩墨，数据清晰锐利',
+    badge: '精选',
+    preview: {
+      bg: '#f6f3eb',
+      sidebar: '#ffffff',
+      card: '#ffffff',
+      border: '#cbd5e1',
+      accent: '#2563eb',
+      accent2: '#ea580c',
+      ink: '#0f172a',
+      themeColor: '#f6f3eb',
+    },
+  },
+  {
+    id: 'midnight',
+    name: 'Obsidian · 极夜深空',
+    subtitle: '深靛星空画布与低眩光深色数据卡，适合夜间长时间运维巡检',
+    badge: '暗色',
+    preview: {
+      bg: 'linear-gradient(135deg, #0b1120 0%, #111827 100%)',
+      sidebar: '#131d31',
+      card: '#182338',
+      border: 'rgba(148, 163, 184, 0.25)',
+      accent: '#38bdf8',
+      accent2: '#818cf8',
+      ink: '#f1f5f9',
+      themeColor: '#0b1120',
+    },
   },
 ]
 
-export const THEME_STORAGE_KEY = 'beacontower_preferred_theme'
+const VALID_IDS = new Set(THEMES.map((t) => t.id))
 
-export function readPreferredTheme() {
-  try {
-    const v = localStorage.getItem(THEME_STORAGE_KEY)
-    return v && THEMES.some((t) => t.id === v) ? v : null
-  } catch {
-    return null
-  }
+export function normalizeThemeId(raw) {
+  return VALID_IDS.has(raw) ? raw : DEFAULT_THEME_ID
 }
 
-export function savePreferredTheme(id) {
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, id)
-  } catch {
-    /* 隐私模式写失败不阻塞 */
+function readInitialTheme() {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.dataset.theme
+    if (VALID_IDS.has(attr)) return attr
   }
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (VALID_IDS.has(saved)) return saved
+  } catch {
+    /* ignore */
+  }
+  return DEFAULT_THEME_ID
+}
+
+export const currentThemeId = ref(readInitialTheme())
+
+export function readPreferredTheme() {
+  return currentThemeId.value
+}
+
+export function writePreferredTheme(id) {
+  const safe = normalizeThemeId(id)
+  try {
+    localStorage.setItem(STORAGE_KEY, safe)
+  } catch {
+    /* ignore */
+  }
+  return safe
+}
+
+export function applyTheme(id) {
+  const safe = writePreferredTheme(id)
+  currentThemeId.value = safe
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.theme = safe
+    const meta = document.querySelector('meta[name="theme-color"]')
+    const themeObj = THEMES.find((t) => t.id === safe)
+    if (meta && themeObj) {
+      meta.setAttribute('content', themeObj.preview.themeColor)
+    }
+  }
+  return safe
+}
+
+export function currentTheme() {
+  return THEMES.find((t) => t.id === currentThemeId.value) || THEMES[0]
 }
 
 /**
- * 切换主题：写偏好后跳目标挂载路径。
- * dev 跨端口联调（classic 5173 / toy 5174）保留；生产同源直接跳。
+ * 零重载即时换肤（保持当前页面与所有表单草稿状态）
  */
-export function switchTheme(t) {
-  savePreferredTheme(t.id)
-  if (window.location.port === '5173' && t.id === 'toy') {
-    window.location.href = `http://${window.location.hostname}:5174/toy/`
-    return
-  }
-  if (window.location.port === '5174' && t.id === 'classic') {
-    window.location.href = `http://${window.location.hostname}:5173`
-    return
-  }
-  window.location.href = t.path
+export function switchTheme(id) {
+  return applyTheme(id)
 }

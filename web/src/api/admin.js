@@ -115,6 +115,16 @@ const realAdmin = {
   frpDeviceStart: (reuseId = 0) => http.post('/v1/admin/frp/chmlfrp/device', { reuse_id: reuseId }, { timeoutMs: 30000, retries: 0 }),
   frpDevicePoll: (sid) => http.get(`/v1/admin/frp/chmlfrp/device/${sid}`, { retries: 0 }),
   frpDeviceCancel: (sid) => http.del(`/v1/admin/frp/chmlfrp/device/${sid}`, { retries: 0 }),
+
+  // SSH 只读安全巡检与推送模板
+  secOverview: () => http.get('/v1/admin/security/overview'),
+  secSavePolicy: (payload) => http.put('/v1/admin/security/policy', payload),
+  secRunPatrol: (serverId = 0) => http.post(`/v1/admin/security/patrol${serverId ? `?server_id=${serverId}` : ''}`, {}, { timeoutMs: 45000, retries: 0 }),
+  secAckAlert: (id) => http.post(`/v1/admin/security/alerts/${id}/ack`, {}),
+  secResolveAlert: (id) => http.post(`/v1/admin/security/alerts/${id}/resolve`, {}),
+  notifyCreate: (payload) => http.post('/v1/admin/notify/channels', payload),
+  notifyUpdate: (id, payload) => http.put(`/v1/admin/notify/channels/${id}`, payload),
+  notifyDelete: (id) => http.del(`/v1/admin/notify/channels/${id}`),
 }
 
 function withTimeout(promise, ms = 15000) {
@@ -210,4 +220,13 @@ export const adminClient = {
   frpDeviceStart: (reuseId) => withTimeout(realAdmin.frpDeviceStart(reuseId), 35000),
   frpDevicePoll: (sid) => withTimeout(realAdmin.frpDevicePoll(sid), 20000),
   frpDeviceCancel: (sid) => withTimeout(realAdmin.frpDeviceCancel(sid), 20000),
+
+  secOverview: () => withTimeout(realAdmin.secOverview(), 20000),
+  secSavePolicy: (payload) => withTimeout(realAdmin.secSavePolicy(payload), 15000),
+  secRunPatrol: (serverId) => withTimeout(realAdmin.secRunPatrol(serverId), 45000),
+  secAckAlert: (id) => withTimeout(realAdmin.secAckAlert(id), 15000),
+  secResolveAlert: (id) => withTimeout(realAdmin.secResolveAlert(id), 15000),
+  notifyCreate: (payload) => withTimeout(realAdmin.notifyCreate(payload), 15000),
+  notifyUpdate: (id, payload) => withTimeout(realAdmin.notifyUpdate(id, payload), 15000),
+  notifyDelete: (id) => withTimeout(realAdmin.notifyDelete(id), 15000),
 }

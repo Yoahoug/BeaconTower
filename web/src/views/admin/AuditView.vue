@@ -15,12 +15,20 @@ const ACTION_META = {
   login_fail: { label: '登录失败', cls: 'bt-tag--warning' },
   logout: { label: '登出', cls: '' },
   password: { label: '改密', cls: '' },
+  password_fail: { label: '改密失败', cls: 'bt-tag--warning' },
   server_create: { label: '新增节点', cls: 'bt-tag--success' },
   server_update: { label: '编辑节点', cls: '' },
   server_delete: { label: '删除节点', cls: 'bt-tag--warning' },
   server_order: { label: '节点排序', cls: '' },
   server_locate: { label: '重新定位', cls: 'bt-tag--info' },
   power_calibrate: { label: '功耗校准', cls: 'bt-tag--info' },
+  sec_patrol: { label: '安全巡检', cls: 'bt-tag--info' },
+  sec_patrol_policy: { label: '更新巡检规则', cls: '' },
+  sec_alert_ack: { label: '确认告警', cls: '' },
+  sec_alert_resolve: { label: '关闭告警', cls: '' },
+  notify_channel_create: { label: '添加通知渠道', cls: 'bt-tag--success' },
+  notify_channel_update: { label: '更新通知渠道', cls: '' },
+  notify_channel_delete: { label: '删除通知渠道', cls: 'bt-tag--warning' },
   settings: { label: '设置', cls: '' },
   install: { label: '安装', cls: '' },
 }
@@ -46,7 +54,7 @@ onMounted(() => {
     </div>
 
     <div class="bt-toolbar" role="search">
-      <div class="bt-toolbar__info">共 {{ admin.auditTotal }} 条记录 · 来源 IP 仅以哈希存储展示（SHA-256）</div>
+      <div class="bt-toolbar__info">共 {{ admin.auditTotal }} 条记录 · 为保护隐私，来源地址已做不可逆脱敏处理</div>
       <div class="bt-toolbar__actions">
         <input
           :value="admin.auditFilter"

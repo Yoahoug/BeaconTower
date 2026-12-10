@@ -1,15 +1,15 @@
 <!-- ============================================================
-     节点卡片（v2.0 玻璃卡）
-     - 指针辉光 + 悬停上浮；OS 徽标微转
-     - 三枚渐变仪表环（阈值自动换色 + 端点发光）
-     - 吞吐双色格 · 功耗琥珀条 · 双走势（入场描画 + 末端脉冲）
-     - 离线 = 虚线描边 + 降饱和 + 文字徽标（状态双通道）
+     节点卡片（Sky Glass v3.0）
+     - 精确 1 位小数展示 + 真实 40 点历史 Sparkline
+     - 离线节点客观展示「上次在线时间」，杜绝模糊文案
+     - 统一使用 StatusBadge，彻底隔离 .pulse-dot 尺寸冲突
      ============================================================ -->
 <script setup>
 import { computed } from 'vue'
 import AppIcon from '../AppIcon.vue'
 import GaugeRing from '../charts/GaugeRing.vue'
 import SparkLine from '../charts/SparkLine.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
 import {
   fmtBps,
   fmtSizeShort,
@@ -25,7 +25,6 @@ import {
 const props = defineProps({
   server: { type: Object, required: true },
   lastUpdated: { type: Number, default: 0 },
-  // 详情页头部复用时隐藏入口链接（避免自己链向自己）
   linkable: { type: Boolean, default: true },
 })
 
@@ -51,7 +50,7 @@ const hasPower = computed(() => {
 const powerNoReason = computed(() => {
   if (!props.server.online) return '离线节点无功耗读数'
   if (!props.server.power?.enabled) return '未启用功耗采集'
-  return '该机型未暴露 RAPL 功率计接口（部分 AMD / 虚拟机），无法测量功耗'
+  return '该主机硬件未提供功耗传感器（常见于部分虚拟机或特定处理器），无法测量功耗'
 })
 
 const cpuHistory = computed(() =>
@@ -61,17 +60,25 @@ const powerHistory = computed(() =>
   props.server.online ? props.server.powerHistory || [] : [],
 )
 
-// 流量口径标注：netIfaces 为空＝采集侧未能判定（历史数据/老版本探针）
+const offlineLabel = computed(() => {
+  if (props.server.online) return ''
+  const seen = props.server.lastSeen || 0
+  if (!seen) return '尚无成功采样'
+  const age = Math.max(0, Math.floor(Date.now() / 1000) - seen)
+  return `上次在线 ${agoText(age)}`
+})
+
 const netScopeText = computed(() => {
   const ifaces = props.server.profile?.netIfaces
   if (!ifaces) return ''
   const n = ifaces.split(',').filter(Boolean).length
   return n > 1 ? `物理网卡 ×${n}` : `网卡 ${ifaces}`
 })
+
 const netScopeTitle = computed(() => {
   const ifaces = props.server.profile?.netIfaces
-  const base = '上下行只统计此网卡：桥（br0/docker0）/veth/隧道（wg0 等）与物理网卡是同一份流量，不重复计入'
-  return ifaces ? `${base}；对比 1panel 等工具的「所有网卡」口径时请注意区分` : base
+  const base = '仅统计真实物理网卡流量，内部虚拟网络与隧道不重复计算'
+  return ifaces ? `${base}（当前统计：${ifaces}）` : base
 })
 </script>
 
@@ -93,37 +100,47 @@ const netScopeTitle = computed(() => {
           :title="server.name"
           :aria-label="`${server.name} · 查看详情`"
           :to="`/server/${server.id}`"
-        >{{ server.name }}</RouterLink>
-        <div v-else class="node-card__name" :title="server.name">{{ server.name }}<span v-if="server.isSelf" class="bt-tag bt-tag--info" style="margin-left: 6px">本机</span></div>
+        >
+          {{ server.name }}
+        </RouterLink>
+        <div v-else class="node-card__name" :title="server.name">
+          {{ server.name }}
+          <span v-if="server.isSelf" class="bt-tag bt-tag--info" style="margin-left: 6px">本机</span>
+        </div>
         <div class="node-card__meta">
           <AppIcon v-if="server.regionSource === 'auto'" name="pin" aria-hidden="true" />
           <span class="ellipsis">{{ server.region }} · {{ server.profile.os }} · {{ server.profile.arch }}</span>
         </div>
       </div>
-      <span class="bt-tag" :class="server.online ? 'bt-tag--success' : 'bt-tag--danger'">
-        <span
-          class="pulse-dot"
-          :class="{ 'pulse-dot--still': !server.online }"
-          aria-hidden="true"
-        />
-        {{ server.online ? '在线' : '离线' }}
-      </span>
+      <StatusBadge
+        :tone="server.online ? 'success' : 'danger'"
+        :label="server.online ? '在线' : '离线'"
+        :pulse="server.online"
+      />
     </div>
 
     <div class="node-gauges" role="group" aria-label="资源使用率">
       <div class="gauge-cell">
         <GaugeRing label="CPU" :value="server.metrics.cpu" :size="92" />
-        <div class="gauge-cell__label"><span>CPU</span><span class="gauge-cell__sub">{{ server.profile.cores }}核</span></div>
+        <div class="gauge-cell__label">
+          <span>CPU</span>
+          <span class="gauge-cell__sub">{{ server.profile.cores }}核</span>
+        </div>
       </div>
       <div class="gauge-cell">
         <GaugeRing label="内存" :value="memPct" :size="92" tone="violet" />
-        <div class="gauge-cell__label"><span>内存</span><span class="gauge-cell__sub">{{ memDetail }}</span></div>
+        <div class="gauge-cell__label">
+          <span>内存</span>
+          <span class="gauge-cell__sub">{{ memDetail }}</span>
+        </div>
       </div>
       <div class="gauge-cell">
         <GaugeRing label="磁盘" :value="diskPct" :size="92" tone="brand" />
         <div class="gauge-cell__label">
           <span>磁盘</span>
-          <span class="gauge-cell__sub">{{ fmtSizeShort(server.metrics.diskUsed) }}/{{ fmtSizeShort(server.metrics.diskTotal) }}</span>
+          <span class="gauge-cell__sub">
+            {{ fmtSizeShort(server.metrics.diskUsed) }}/{{ fmtSizeShort(server.metrics.diskTotal) }}
+          </span>
         </div>
       </div>
     </div>
@@ -131,11 +148,11 @@ const netScopeTitle = computed(() => {
     <div class="node-net tnum" aria-label="实时吞吐">
       <div class="node-net__cell node-net__cell--up">
         <span class="node-net__dir" aria-hidden="true"><AppIcon name="arrow-up" /></span>
-        <span>{{ fmtBps(server.metrics.netUp) }}</span>
+        <span>{{ server.online ? fmtBps(server.metrics.netUp) : '—' }}</span>
       </div>
       <div class="node-net__cell node-net__cell--down">
         <span class="node-net__dir" aria-hidden="true"><AppIcon name="arrow-down" /></span>
-        <span>{{ fmtBps(server.metrics.netDown) }}</span>
+        <span>{{ server.online ? fmtBps(server.metrics.netDown) : '—' }}</span>
       </div>
       <div
         v-if="server.trafficToday"
@@ -151,7 +168,7 @@ const netScopeTitle = computed(() => {
 
     <div v-if="netScopeText" class="node-net-scope" :title="netScopeTitle">
       <AppIcon name="pin" aria-hidden="true" />
-      <span class="ellipsis">{{ netScopeText }} · 不含桥/veth/隧道</span>
+      <span class="ellipsis">{{ netScopeText }} · 物理网卡实测</span>
     </div>
 
     <div
@@ -169,35 +186,40 @@ const netScopeTitle = computed(() => {
       </div>
       <div class="node-power__sub">
         <span>{{ fmtGhz(server.power.freqMhz) }}</span>
-        <span v-if="server.power.energy">今日 {{ fmtKwh(server.power.energy.todayKwh) }} · 月 {{ fmtKwh(server.power.energy.monthKwh) }}<template v-if="server.power.energy.estCostMonth != null"> ≈ {{ fmtCost(server.power.energy.estCostMonth) }}</template></span>
+        <span v-if="server.power.energy">
+          月 {{ fmtKwh(server.power.energy.monthKwh) }}
+          <template v-if="server.power.energy.estCostMonth != null">
+            ≈ {{ fmtCost(server.power.energy.estCostMonth) }}
+          </template>
+        </span>
       </div>
     </div>
     <div v-else-if="server.power?.enabled" class="node-power--na" :title="powerNoReason">
       <AppIcon name="plug" aria-hidden="true" />
-      <span>功耗不可用 · {{ server.online ? '未暴露 RAPL 功率计接口' : '节点离线' }}</span>
+      <span>{{ server.online ? '暂无硬件功耗监测' : '离线期间无功耗读数' }}</span>
     </div>
 
     <div class="node-spark">
       <div class="node-spark__head">
-        <span>CPU 走势 · 最近 40 次采集</span>
-        <span>负载 {{ server.metrics.load.map((l) => l.toFixed(2)).join(' / ') }}</span>
+        <span>CPU 走势 · 最近 {{ Math.max(cpuHistory.length, 0) }} 次采样</span>
+        <span class="tnum">负载 {{ server.online ? server.metrics.load.map((l) => l.toFixed(2)).join(' / ') : '—' }}</span>
       </div>
       <SparkLine
         :data="cpuHistory"
         color="#0ea5e9"
-        :height="56"
+        :height="54"
         label="CPU 走势"
-        :format="(v) => `${Math.round(v)}%`"
+        :format="(v) => `${Number(v).toFixed(1)}%`"
       />
-      <template v-if="hasPower && powerHistory.length > 1">
+      <template v-if="hasPower && powerHistory.length > 0">
         <div class="node-spark__head" style="margin-top: 8px">
-          <span>功耗走势 · 与 CPU 同窗</span>
-          <span>{{ fmtWatts(server.power.watts.total) }}</span>
+          <span>功耗走势 · 近期采样</span>
+          <span class="tnum">{{ fmtWatts(server.power.watts.total) }}</span>
         </div>
         <SparkLine
           :data="powerHistory"
           color="#f59e0b"
-          :height="44"
+          :height="42"
           label="功耗走势"
           :format="(v) => `${Number(v).toFixed(1)} W`"
         />
@@ -205,12 +227,14 @@ const netScopeTitle = computed(() => {
     </div>
 
     <div class="node-card__foot">
-      <span class="tnum" title="连接数统计含 TIME_WAIT/CLOSE_WAIT 等全部套接字表项，数值偏大于活跃连接">TCP {{ server.metrics.tcp }} · UDP {{ server.metrics.udp }} · 进程 {{ server.metrics.processes }}</span>
+      <span class="tnum" title="包含当前全部活跃与等待释放的网络连接">
+        TCP {{ server.online ? server.metrics.tcp : '—' }} · UDP {{ server.online ? server.metrics.udp : '—' }} · 进程 {{ server.online ? server.metrics.processes : '—' }}
+      </span>
       <span>{{ server.profile.virt }} · {{ server.profile.cores }}核</span>
     </div>
     <div class="node-card__foot" style="border-top: none; padding-top: 0">
-      <span>在线 {{ fmtUptime(server.metrics.uptimeDays) }}</span>
-      <span>{{ server.online ? `更新于 ${agoText(lastUpdated)}` : `断开 ${server.offlineSince}` }}</span>
+      <span>在线时长 {{ server.online ? fmtUptime(server.metrics.uptimeDays) : '—' }}</span>
+      <span>{{ server.online ? `更新于 ${agoText(lastUpdated)}` : offlineLabel }}</span>
     </div>
     <RouterLink
       v-if="linkable"
@@ -218,7 +242,7 @@ const netScopeTitle = computed(() => {
       :to="`/server/${server.id}`"
       :aria-label="`查看 ${server.name} 历史曲线`"
     >
-      历史曲线<AppIcon name="arrow-left" class="flip" aria-hidden="true" />
+      详细指标与历史曲线<AppIcon name="arrow-left" class="flip" aria-hidden="true" />
     </RouterLink>
   </article>
 </template>

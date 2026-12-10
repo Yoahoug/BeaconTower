@@ -129,6 +129,9 @@
   --bt-z-dropdown: 40;
   --bt-z-modal-mask: 60;
   --bt-z-modal: 61;
+  --bt-z-drawer-panel-mask: 55;
+  --bt-z-drawer-panel: 56;
+  --bt-z-popover: 70;
   --bt-z-toast: 80;
   --bt-z-tooltip: 90;
 

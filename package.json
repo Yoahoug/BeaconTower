@@ -1,10 +1,11 @@
 {
-  "name": "beacontower-workspace",
+  "name": "beacontower-frontends",
+  "version": "3.0.0",
   "private": true,
   "scripts": {
-    "dev:toy": "npm --prefix web-toy run dev",
+    "dev": "npm --prefix web run dev",
     "dev:classic": "npm --prefix web run dev",
-    "build:toy": "npm --prefix web-toy run build",
+    "build": "npm --prefix web run build",
     "build:classic": "npm --prefix web run build"
   }
 }

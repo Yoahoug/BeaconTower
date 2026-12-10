@@ -19,12 +19,12 @@ export class ApiError extends Error {
   }
 }
 
-function toApiError(e, url) {
+function toApiError(e) {
   if (e instanceof ApiError) return e
   if (e?.name === 'AbortError') {
-    return new ApiError({ code: 'TIMEOUT', message: `请求超时（${url}）`, retryable: true })
+    return new ApiError({ code: 'TIMEOUT', message: '请求超时，请检查网络或稍后重试', retryable: true })
   }
-  return new ApiError({ code: 'NETWORK', message: e?.message || `网络异常（${url}）`, retryable: true })
+  return new ApiError({ code: 'NETWORK', message: e?.message || '网络连接异常，请稍后重试', retryable: true })
 }
 
 // 会话失效广播：401/1002 到达时清除 30s status 缓存并通知页面层。
@@ -65,7 +65,7 @@ function envelopeError(code, msg, status) {
       return err
     }
     case 1003:
-      return new ApiError({ code: 'FORBIDDEN', message: text || 'CSRF 校验失败', status, retryable: false })
+      return new ApiError({ code: 'FORBIDDEN', message: text || '安全校验未通过，请刷新页面后重试', status, retryable: false })
     case 1004:
       return new ApiError({ code: 'CONFLICT', message: text || '已初始化', status, retryable: false })
     case 1005:
@@ -75,9 +75,9 @@ function envelopeError(code, msg, status) {
       return new ApiError({ code: 'RATE_LIMITED', message: text || '操作过于频繁，请稍后再试', status, retryable: true })
     case 2001:
     case 2002:
-      return new ApiError({ code: 'HTTP_ERROR', message: text || `请求失败（业务码 ${code}）`, status, retryable: false })
+      return new ApiError({ code: 'HTTP_ERROR', message: text || '操作未能完成，请稍后重试', status, retryable: false })
     default:
-      return new ApiError({ code: 'HTTP_ERROR', message: text || `请求失败（业务码 ${code}）`, status, retryable: status >= 500 })
+      return new ApiError({ code: 'HTTP_ERROR', message: text || '操作未能完成，请稍后重试', status, retryable: status >= 500 })
   }
 }
 
@@ -149,7 +149,7 @@ export async function request(path, options = {}) {
         throw new ApiError({ code: 'RATE_LIMITED', message: '操作过于频繁，请稍后再试', status: 429, retryable: true })
       }
       if (!res.ok) {
-        let msg = `请求失败（HTTP ${res.status}）`
+        let msg = '服务暂时响应异常，请稍后重试'
         try {
           const data = await res.json()
           if (data?.msg) msg = data.msg

@@ -198,15 +198,21 @@ func (db *DB) CleanExpiredSessions(now int64) error {
 // ---------- setting ----------
 
 var defaultSettings = map[string]string{
-	"site_title":        "BeaconTower",
-	"interval_s":        "10",
-	"retention_days":    "30",
-	"open_7d_history":   "false",
-	"show_power_public": "true",
-	"show_cost_public":  "true",
-	"electric_price":    "0.6",
-	"strict_host_key":   "false",
-	"private_mode":      "false",
+	"site_title":                "BeaconTower",
+	"interval_s":                "5",
+	"retention_days":            "30",
+	"open_7d_history":           "false",
+	"show_power_public":         "true",
+	"show_cost_public":          "true",
+	"electric_price":            "0.6",
+	"strict_host_key":           "false",
+	"private_mode":              "false",
+	"sec_enabled":               "true",
+	"sec_interval_s":            "120",
+	"sec_ssh_window_m":          "10",
+	"sec_ssh_fail_threshold":    "20",
+	"sec_monitor_unknown_login": "true",
+	"sec_trusted_ips":           "",
 }
 
 // GetSettings 返回合并默认值后的全部设置。
@@ -505,7 +511,7 @@ func (db *DB) QueueCollectResult(serverID int64, fp, lastErr string, successAt a
 
 func setCollectResultExec(e execer, serverID int64, fp, lastErr string, successAt any) error {
 	_, err := e.Exec(`UPDATE server_credential SET host_key_fp = COALESCE(NULLIF(?,''), host_key_fp),
-		last_error = ?, last_success_at = ? WHERE server_id = ?`, fp, lastErr, successAt, serverID)
+		last_error = ?, last_success_at = COALESCE(?, last_success_at) WHERE server_id = ?`, fp, lastErr, successAt, serverID)
 	return err
 }
 
@@ -693,7 +699,7 @@ const snapshotJoinSQL = `SELECT s.id, s.name, s.region, s.region_source, s.tags,
 		COALESCE(p.virt,''), COALESCE(p.public_ip,''), COALESCE(p.geo_country,''), COALESCE(p.geo_city,''),
 		COALESCE(p.power_rapl,0), COALESCE(p.power_battery,0), COALESCE(p.base_load_w,0),
 		COALESCE(p.base_load_source,'default'), COALESCE(p.month_kwh,0), COALESCE(p.net_ifaces,''),
-		l.server_id, l.ts, l.status, COALESCE(l.cpu_pct,0),
+		l.server_id, COALESCE(l.ts,0), COALESCE(l.status,''), COALESCE(l.cpu_pct,0),
 		COALESCE(l.mem_used,0), COALESCE(l.mem_total,0), COALESCE(l.swap_used,0), COALESCE(l.swap_total,0),
 		COALESCE(l.disk_used,0), COALESCE(l.disk_total,0),
 		COALESCE(l.net_in_bps,0), COALESCE(l.net_out_bps,0),
@@ -763,14 +769,14 @@ func (db *DB) SampleWindows(serverID int64, from, to int64, n int) ([]map[string
 	if span < 1 {
 		span = 1
 	}
-	rows, err := db.SQL.Query(`SELECT (? + (ts - ?)/?) AS bucket_ts, AVG(COALESCE(cpu_pct,0)),
+	rows, err := db.SQL.Query(`SELECT (? + ((ts - ?)/?) * ?) AS bucket_ts, AVG(COALESCE(cpu_pct,0)),
 		AVG(COALESCE(mem_used,0)), AVG(COALESCE(disk_used,0)),
 		AVG(COALESCE(net_in_bps,0)), AVG(COALESCE(net_out_bps,0)),
 		AVG(CASE WHEN power_w IS NOT NULL THEN power_w END)
 		FROM metric_sample
 		WHERE server_id = ? AND ts >= ? AND ts <= ?
 		GROUP BY bucket_ts ORDER BY bucket_ts`,
-		from, from, span, serverID, from, to)
+		from, from, span, span, serverID, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -798,6 +804,63 @@ func (db *DB) SampleWindows(serverID int64, from, to int64, n int) ([]map[string
 }
 
 func roundF1(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
+
+// RecentSamplePoint 单条公开近期样本（供总览曲线与卡片 sparkline 首屏回填）。
+type RecentSamplePoint struct {
+	Ts        int64    `json:"ts"`
+	CpuPct    float64  `json:"cpu_pct"`
+	NetInBps  float64  `json:"net_in_bps"`
+	NetOutBps float64  `json:"net_out_bps"`
+	PowerW    *float64 `json:"power_w,omitempty"`
+}
+
+// RecentSamplesByServers 批量查询所有可见节点在 sinceTs 之后最近 limitPerServer 条样本（按 ts 升序）。
+func (db *DB) RecentSamplesByServers(sinceTs int64, limitPerServer int, showPower bool) (map[int64][]RecentSamplePoint, error) {
+	if limitPerServer <= 0 {
+		limitPerServer = 40
+	}
+	if limitPerServer > 120 {
+		limitPerServer = 120
+	}
+	rows, err := db.SQL.Query(`SELECT server_id, ts, cpu_pct, net_in_bps, net_out_bps, power_w
+		FROM (
+			SELECT m.server_id, m.ts, COALESCE(m.cpu_pct,0) AS cpu_pct,
+				COALESCE(m.net_in_bps,0) AS net_in_bps,
+				COALESCE(m.net_out_bps,0) AS net_out_bps,
+				m.power_w,
+				ROW_NUMBER() OVER (PARTITION BY m.server_id ORDER BY m.ts DESC) AS rn
+			FROM metric_sample m
+			JOIN server s ON s.id = m.server_id
+			WHERE s.hidden = 0 AND m.ts >= ?
+		)
+		WHERE rn <= ?
+		ORDER BY server_id ASC, ts ASC`, sinceTs, limitPerServer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]RecentSamplePoint{}
+	for rows.Next() {
+		var sid, ts int64
+		var cpu, netIn, netOut float64
+		var pwr sql.NullFloat64
+		if err := rows.Scan(&sid, &ts, &cpu, &netIn, &netOut, &pwr); err != nil {
+			return nil, err
+		}
+		pt := RecentSamplePoint{
+			Ts:        ts,
+			CpuPct:    roundF1(cpu),
+			NetInBps:  netIn,
+			NetOutBps: netOut,
+		}
+		if showPower && pwr.Valid {
+			v := roundF1(pwr.Float64)
+			pt.PowerW = &v
+		}
+		out[sid] = append(out[sid], pt)
+	}
+	return out, rows.Err()
+}
 
 // ---------- daily traffic（按日流量记录） ----------
 

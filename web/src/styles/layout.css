@@ -307,6 +307,12 @@
 
 .app-topbar__menu-btn {
   display: none;
+  flex-shrink: 0;
+}
+
+.app-topbar__nav {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .app-breadcrumb {
@@ -567,6 +573,29 @@
     padding: var(--bt-space-3) var(--bt-space-4) var(--bt-space-4);
     justify-content: center;
     text-align: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .app-topbar {
+    gap: var(--bt-space-2);
+    padding: 0 var(--bt-space-2);
+  }
+
+  .app-breadcrumb li:not(:last-child) {
+    display: none;
+  }
+
+  .app-breadcrumb [aria-current='page'] {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 132px;
+  }
+
+  .app-topbar__meta {
+    gap: var(--bt-space-1);
+    flex-shrink: 0;
   }
 }
 

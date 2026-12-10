@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -56,6 +58,27 @@ type ProbeResult struct {
 	Err       string `json:"err,omitempty"`
 }
 
+// ValidateAssetURL 仅允许 http/https 且阻断环回与云元数据内网地址，防 SSRF 探测。
+func ValidateAssetURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return errors.New("下载源 URL 格式非法")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("下载源仅支持 http/https 协议")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "metadata.google.internal" {
+		return errors.New("禁止使用元数据保留地址作为下载源")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return errors.New("禁止使用链路本地或未指定 IP 作为下载源")
+		}
+	}
+	return nil
+}
+
 // Probe 并发测速：对每个源发起 Range GET（取前 1KB），记录首字节延迟。
 // 返回按「可用优先 + 延迟升序」排序的结果。
 func Probe(ctx context.Context, urls []string, timeout time.Duration) []ProbeResult {
@@ -72,6 +95,11 @@ func Probe(ctx context.Context, urls []string, timeout time.Duration) []ProbeRes
 		go func(i int, u string) {
 			defer runWG.Done()
 			r := ProbeResult{URL: u}
+			if verr := ValidateAssetURL(u); verr != nil {
+				r.Err = verr.Error()
+				results[i] = r
+				return
+			}
 			start := time.Now()
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 			if err != nil {

@@ -310,3 +310,40 @@
 .list-move {
   transition: transform var(--bt-duration-slow) var(--bt-ease);
 }
+
+/* ================= 侧滑抽屉（name="drawer"） ================= */
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: opacity var(--bt-duration-base) var(--bt-ease);
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+}
+.drawer-enter-active .bt-drawer {
+  transition: transform var(--bt-duration-slow) var(--bt-ease-out);
+}
+.drawer-leave-active .bt-drawer {
+  transition: transform var(--bt-duration-fast) ease;
+}
+.drawer-enter-from .bt-drawer,
+.drawer-leave-to .bt-drawer {
+  transform: translateX(100%);
+}
+
+/* ================= 浮层菜单（name="pop"） ================= */
+.pop-enter-active {
+  transition:
+    opacity var(--bt-duration-fast) var(--bt-ease-out),
+    transform var(--bt-duration-base) var(--bt-ease-spring);
+}
+.pop-leave-active {
+  transition:
+    opacity var(--bt-duration-xs) ease,
+    transform var(--bt-duration-xs) ease;
+}
+.pop-enter-from,
+.pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+}

@@ -5,6 +5,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import AppModal from '../../components/ui/AppModal.vue'
+import AsyncProgress from '../../components/ui/AsyncProgress.vue'
 import StateEmpty from '../../components/ui/StateEmpty.vue'
 import StateError from '../../components/ui/StateError.vue'
 import StateSkeleton from '../../components/ui/StateSkeleton.vue'
@@ -50,8 +52,10 @@ async function doRepair() {
   repairing.value = true
   repairError.value = ''
   try {
-    await adminClient.rotateServerKey(repairTarget.value.id, repairPassword.value)
-    ui.notify('密钥已重建并验证通过，节点将恢复采集')
+    await ui.withTask(`重建密钥 · ${repairTarget.value.name}`, () =>
+      adminClient.rotateServerKey(repairTarget.value.id, repairPassword.value),
+    )
+    ui.notify('密钥已重建并验证通过，节点将恢复采集', { tone: 'success' })
     repairTarget.value = null
     await admin.loadServers()
   } catch (e) {
@@ -68,7 +72,7 @@ const sorted = computed(() =>
 function powerBadge(s) {
   if (!s.profile) return { cls: 'bt-tag--outline', text: '未试连' }
   const p = s.power
-  if (!p?.rapl) return { cls: 'bt-tag--outline', text: '不支持 RAPL' }
+  if (!p?.rapl) return { cls: 'bt-tag--outline', text: '不支持功耗监测' }
   const src =
     p.base_load_source === 'calibration' ? '电池校准' : p.base_load_source === 'manual' ? '人工设定' : '默认'
   return { cls: 'bt-tag--info', text: `基础功耗 ${fmtWatts(p.base_load_w)} · ${src}` }
@@ -105,13 +109,18 @@ async function remove() {
   }
 }
 
+const togglingId = ref(0)
 async function toggleEnabled(s) {
+  if (togglingId.value === s.id) return
+  togglingId.value = s.id
   try {
     await adminClient.updateServer(s.id, { enabled: !s.enabled })
-    ui.notify(s.enabled ? '节点已暂停' : '节点已启用')
+    ui.notify(s.enabled ? '节点已暂停' : '节点已启用', { tone: 'success' })
     await admin.loadServers()
   } catch (e) {
-    ui.notify(e?.message || '操作失败')
+    ui.notify(e?.message || '操作失败', { tone: 'error' })
+  } finally {
+    togglingId.value = 0
   }
 }
 
@@ -133,11 +142,11 @@ async function relocate(s) {
   if (relocatingId.value) return
   relocatingId.value = s.id
   try {
-    const r = await adminClient.relocate(s.id)
-    ui.notify(`已重新定位：${r?.region || s.region || '—'}`)
+    const r = await ui.withTask(`重新定位 · ${s.name}`, () => adminClient.relocate(s.id))
+    ui.notify(`已重新定位：${r?.region || s.region || '—'}`, { tone: 'success' })
     await admin.loadServers()
   } catch (e) {
-    ui.notify(e?.message || '重新定位失败')
+    ui.notify(e?.message || '重新定位失败', { tone: 'error' })
   } finally {
     relocatingId.value = 0
   }
@@ -159,7 +168,7 @@ onMounted(() => {
 
     <div class="bt-toolbar">
       <div class="bt-toolbar__info">
-        共 {{ admin.servers.length }} 个节点 · 试连成功后自动回读系统画像、公网 IP 定位与 RAPL 功耗能力；IP 仅管理端可见
+        共 {{ admin.servers.length }} 个节点 · 连接测试成功后自动获取系统信息、地区归属及功耗支持情况（IP 地址仅管理员可见）
       </div>
       <div class="bt-toolbar__actions">
         <button class="bt-btn bt-btn--primary" type="button" @click="openCreate">
@@ -179,11 +188,11 @@ onMounted(() => {
     </div>
 
     <TransitionGroup v-else name="list" tag="div" class="server-rows">
-      <section v-for="s in sorted" :key="s.id" class="server-row" :class="{ 'is-disabled': !s.enabled }" :aria-label="`节点 ${s.name}`">
+      <section v-for="(s, idx) in sorted" :key="s.id" class="server-row" :class="{ 'is-disabled': !s.enabled }" :aria-label="`节点 ${s.name}`">
         <div class="server-row__main">
           <div class="server-row__move" aria-label="调整排序">
-            <button type="button" title="上移" aria-label="上移" @click="move(s, -1)">▲</button>
-            <button type="button" title="下移" aria-label="下移" @click="move(s, 1)">▼</button>
+            <button type="button" title="上移" aria-label="上移" :disabled="idx === 0" @click="move(s, -1)">▲</button>
+            <button type="button" title="下移" aria-label="下移" :disabled="idx === sorted.length - 1" @click="move(s, 1)">▼</button>
           </div>
           <span class="server-row__icon" aria-hidden="true"><AppIcon name="server" /></span>
 
@@ -197,13 +206,13 @@ onMounted(() => {
               <span v-if="!s.enabled" class="bt-tag bt-tag--warning">已暂停</span>
             </div>
             <div class="server-row__sub">
-              <span class="mono">{{ s.is_self ? (s.ssh?.ssh_ready ? `本机进程采集 · 宿主 ${s.ssh.username}@${s.ssh.host}:${s.ssh.port}` : '本机进程采集 · 未录宿主 SSH') : `${s.ssh.username}@${s.ssh.host}:${s.ssh.port}` }}</span>
+              <span class="mono">{{ s.is_self ? (s.ssh?.ssh_ready ? `本机直接采集 · 宿主 ${s.ssh.username}@${s.ssh.host}:${s.ssh.port}` : '本机直接采集 · 未配置宿主 SSH') : `${s.ssh.username}@${s.ssh.host}:${s.ssh.port}` }}</span>
               <span aria-hidden="true">·</span>
               <template v-if="!s.is_self || s.ssh?.ssh_ready">
                 <span>{{ s.ssh.auth_type === 'key' ? '密钥登录' : '密码登录' }}</span>
                 <span aria-hidden="true">·</span>
               </template>
-              <span>{{ s.profile ? `${s.profile.os_name} ${s.profile.os_version} · ${s.profile.arch} · ${s.profile.cpu_cores}核` : '画像未回读' }}</span>
+              <span>{{ s.profile ? `${s.profile.os_name} ${s.profile.os_version} · ${s.profile.arch} · ${s.profile.cpu_cores}核` : '待获取系统信息' }}</span>
             </div>
           </div>
 
@@ -213,10 +222,13 @@ onMounted(() => {
           </div>
 
           <div class="server-row__collect">
-            <small>最近采集</small>
-            <span :class="s.power?.last_error ? 'bt-text-danger' : 'bt-text-ok'" class="tnum">
+            <small>最近成功采集</small>
+            <span :class="s.power?.last_error ? 'bt-text-danger' : 'bt-text-ok'" class="tnum" :title="s.power?.last_error || ''">
               {{ agoFromTs(s.last_success_at) }}
             </span>
+            <small v-if="s.power?.last_error" class="bt-text-danger" style="max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="s.power.last_error">
+              {{ s.power.last_error }}
+            </small>
           </div>
 
           <div class="server-row__actions">
@@ -229,10 +241,16 @@ onMounted(() => {
             <button v-if="!s.is_self" class="bt-btn bt-btn--ghost bt-btn--sm" type="button" :disabled="relocatingId === s.id" @click="relocate(s)">
               <AppIcon name="refresh" :class="{ 'is-spin': relocatingId === s.id }" aria-hidden="true" />{{ relocatingId === s.id ? '定位中…' : '重定位' }}
             </button>
-            <button class="bt-btn bt-btn--ghost bt-btn--sm" type="button" :class="{ 'bt-text-danger': s.enabled }" @click="toggleEnabled(s)">
-              {{ s.enabled ? '暂停' : '启用' }}
+            <button
+              class="bt-btn bt-btn--ghost bt-btn--sm"
+              type="button"
+              :class="{ 'bt-text-danger': s.enabled }"
+              :disabled="togglingId === s.id || relocatingId === s.id"
+              @click="toggleEnabled(s)"
+            >
+              {{ togglingId === s.id ? '处理中…' : s.enabled ? '暂停' : '启用' }}
             </button>
-            <button v-if="!s.is_self" class="bt-btn bt-btn--ghost bt-btn--sm bt-text-danger" type="button" @click="confirmDelete = s">
+            <button v-if="!s.is_self" class="bt-btn bt-btn--ghost bt-btn--sm bt-text-danger" type="button" :disabled="togglingId === s.id || relocatingId === s.id" @click="confirmDelete = s">
               <AppIcon name="trash" aria-hidden="true" />删除
             </button>
           </div>
@@ -250,7 +268,7 @@ onMounted(() => {
                 <dt>内存 / 磁盘</dt>
                 <dd>{{ s.profile ? `${fmtSizeShort(s.profile.mem_total / 1024 ** 3)} / ${fmtSizeShort(s.profile.disk_total / 1024 ** 3)}` : '—' }}</dd>
               </div>
-              <div class="bt-def"><dt>Host Key 指纹</dt><dd class="mono">{{ s.ssh.host_key_fp || '首次连接时记录（TOFU）' }}</dd></div>
+              <div class="bt-def"><dt>服务器指纹</dt><dd class="mono">{{ s.ssh.host_key_fp || '首次连接时自动记录' }}</dd></div>
               <div class="bt-def"><dt>添加时间</dt><dd class="tnum">{{ fmtTs(s.created_at) }}</dd></div>
             </dl>
             <div v-if="s.power?.last_error" class="detail-error" role="alert">
@@ -262,7 +280,7 @@ onMounted(() => {
             <!-- 本机/引导事故：key 认证但私钥缺失（ssh_ready=false），采集无错误可挂，
                  独立于 last_error 展示修复入口 -->
             <div v-if="!s.power?.last_error && repairable(s)" class="detail-error" role="alert">
-              <AppIcon name="warn" aria-hidden="true" />密钥认证缺失私钥（密钥引导未完成），组网/穿透托管将无法连接此节点
+              <AppIcon name="warn" aria-hidden="true" />尚未配置登录密钥，组网与穿透托管将无法连接此节点
               <button class="bt-btn bt-btn--ghost bt-btn--sm" type="button" style="margin-left: 8px" @click="openRepair(s)">
                 修复密钥
               </button>
@@ -280,57 +298,60 @@ onMounted(() => {
       <ServerEditorModal v-if="showEditor" :server="editing" @close="showEditor = false" @saved="onSaved" />
     </Transition>
 
-    <Transition name="modal">
-      <ConfirmDialog
-        v-if="confirmDelete"
-        title="删除节点"
-        :message="`确认删除「${confirmDelete.name}」？将级联删除其 SSH 凭据、系统画像与全部历史指标，此操作不可恢复。`"
-        confirm-text="确认删除"
-        :busy="deleting"
-        danger
-        @cancel="confirmDelete = null"
-        @confirm="remove"
-      />
-    </Transition>
+    <ConfirmDialog
+      :open="!!confirmDelete"
+      title="删除节点"
+      :message="`确认删除「${confirmDelete?.name || ''}」？将同时清除其连接凭据与全部历史监测数据，此操作不可恢复。`"
+      confirm-text="确认删除"
+      :busy="deleting"
+      danger
+      @cancel="confirmDelete = null"
+      @confirm="remove"
+    />
 
-    <Transition name="modal">
-      <div v-if="repairTarget" class="bt-modal-mask" @click.self="repairTarget = null">
-        <div class="bt-modal" role="dialog" aria-modal="true" aria-labelledby="repair-key-title">
-          <div class="bt-modal__head">
-            <div id="repair-key-title" class="bt-modal__title">修复密钥 · {{ repairTarget.name }}</div>
-            <button class="bt-btn bt-btn--ghost bt-btn--sm" type="button" @click="repairTarget = null">关闭</button>
-          </div>
-          <div class="bt-modal__body">
-            <div class="bt-alert bt-alert--info" style="margin-bottom: 16px" role="note">
-              <AppIcon name="warn" aria-hidden="true" />
-              节点以密钥登录但最近采集失败（可能是系统重装或 authorized_keys 被清理）。
-              输入一次 SSH 密码，面板会重建密钥装到节点并验证，之后继续密钥登录——
-              密码本身不会被存储。若密码也失效，请到机器上恢复访问后再试。
-            </div>
-            <label class="bt-field">
-              <span class="bt-field__label">SSH 密码<i class="req">*</i></span>
-              <input
-                v-model="repairPassword"
-                class="bt-input"
-                type="password"
-                autocomplete="new-password"
-                placeholder="••••••••"
-                @keyup.enter="doRepair"
-              />
-            </label>
-            <div v-if="repairError" class="bt-alert bt-alert--error" style="margin-top: 12px" role="alert">
-              <AppIcon name="warn" aria-hidden="true" />{{ repairError }}
-            </div>
-          </div>
-          <div class="bt-modal__foot">
-            <button class="bt-btn bt-btn--ghost" type="button" @click="repairTarget = null">取消</button>
-            <button class="bt-btn bt-btn--primary" type="button" :disabled="repairing || !repairPassword" @click="doRepair">
-              <AppIcon v-if="repairing" name="refresh" class="is-spin" aria-hidden="true" />
-              {{ repairing ? '重建中…' : '重建密钥' }}
-            </button>
-          </div>
+    <AppModal
+      :open="!!repairTarget"
+      :title="`修复密钥 · ${repairTarget?.name || ''}`"
+      :closable="!repairing"
+      :dirty="!!repairPassword"
+      @close="repairTarget = null"
+    >
+      <div class="bt-form-stack">
+        <div class="bt-alert bt-alert--info" role="note">
+          <AppIcon name="warn" aria-hidden="true" />
+          节点以密钥登录但最近采集失败（可能是系统重装或 authorized_keys 被清理）。
+          输入一次 SSH 密码，面板会重建密钥装到节点并验证，之后继续密钥登录——
+          密码本身不会被存储。若密码也失效，请到机器上恢复访问后再试。
+        </div>
+        <label class="bt-field">
+          <span class="bt-field__label">SSH 密码<i class="req">*</i></span>
+          <input
+            v-model="repairPassword"
+            class="bt-input"
+            type="password"
+            autocomplete="new-password"
+            placeholder="••••••••"
+            :disabled="repairing"
+            @keyup.enter="doRepair"
+          />
+        </label>
+        <AsyncProgress
+          v-if="repairing"
+          :active="repairing"
+          title="正在通过 SSH 重建并部署公钥"
+          stage="校验新凭据与写入节点 ~/.ssh/authorized_keys 中…"
+        />
+        <div v-if="repairError" class="bt-alert bt-alert--error" role="alert">
+          <AppIcon name="warn" aria-hidden="true" />{{ repairError }}
         </div>
       </div>
-    </Transition>
+      <template #footer>
+        <button class="bt-btn bt-btn--ghost" type="button" :disabled="repairing" @click="repairTarget = null">取消</button>
+        <button class="bt-btn bt-btn--primary" type="button" :disabled="repairing || !repairPassword" @click="doRepair">
+          <AppIcon v-if="repairing" name="refresh" class="is-spin" aria-hidden="true" />
+          {{ repairing ? '重建中…' : '重建密钥' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>

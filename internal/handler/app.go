@@ -9,22 +9,25 @@ import (
 	"github.com/Yoahoug/BeaconTower/internal/crypto"
 	"github.com/Yoahoug/BeaconTower/internal/frp"
 	"github.com/Yoahoug/BeaconTower/internal/middleware"
+	"github.com/Yoahoug/BeaconTower/internal/sec"
 	"github.com/Yoahoug/BeaconTower/internal/store"
 	"github.com/Yoahoug/BeaconTower/internal/wg"
 )
 
 // App handler 共享依赖。
 type App struct {
-	DB      *store.DB
-	Cfg     *config.Config
-	Coll    *collector.Collector
-	Master  []byte
-	WG      *wg.Runner
-	FRP     *frp.Runner
-	Deploy  *frp.Deployer
-	Blocker *middleware.LoginBlocker
-	SetupRL *middleware.RateLimiter
-	LoginRL *middleware.RateLimiter
+	DB         *store.DB
+	Cfg        *config.Config
+	Coll       *collector.Collector
+	Master     []byte
+	WG         *wg.Runner
+	FRP        *frp.Runner
+	Deploy     *frp.Deployer
+	Sec        *sec.Runner
+	Blocker    *middleware.LoginBlocker
+	SetupRL    *middleware.RateLimiter
+	LoginRL    *middleware.RateLimiter
+	PasswordRL *middleware.RateLimiter
 
 	// wgOpMu 串行化 WG 任务型操作：HasRunningWGTask 是 check-then-act，
 	// 进程内互斥防止双击/并发请求同时通过检查插入两个 running 任务

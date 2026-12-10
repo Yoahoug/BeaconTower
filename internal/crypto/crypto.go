@@ -25,8 +25,14 @@ const (
 	argonSaltLen = 16
 )
 
+// argonSem 限制并发 Argon2id 内存计算数（最多 2 路，合计峰值 <=128MB），
+// 防止分布式并发登录请求同时分配 64MB 内存打爆低配 VPS。
+var argonSem = make(chan struct{}, 2)
+
 // HashPassword 生成 argon2id 编码串，参数内嵌以便日后平滑升级。
 func HashPassword(password string) (string, error) {
+	argonSem <- struct{}{}
+	defer func() { <-argonSem }()
 	salt := make([]byte, argonSaltLen)
 	if _, err := io.ReadFull(crand.Reader, salt); err != nil {
 		return "", err
@@ -38,6 +44,8 @@ func HashPassword(password string) (string, error) {
 
 // VerifyPassword 校验密码。
 func VerifyPassword(password, encoded string) bool {
+	argonSem <- struct{}{}
+	defer func() { <-argonSem }()
 	// 手动切分，避免 Sscanf 对 $ 的处理差异
 	parts := split3(encoded)
 	if len(parts) != 4 || parts[0] != "argon2id" {

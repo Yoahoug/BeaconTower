@@ -1,0 +1,493 @@
+/* ============================================================
+   BeaconTower 多主题皮肤引擎（Unified Theme Token Layer）
+   ------------------------------------------------------------
+   所有主题共享同一套 Vue 3 组件、视图、状态与后端契约。
+   新增一套前端风格只需在这里增加一段 html[data-theme="<id>"]
+   的变量与质感覆盖，无需复制页面或重搭构建链路。
+   ============================================================ */
+
+html[data-theme='classic'] {
+  color-scheme: light;
+}
+
+/* ============================================================
+   全局禁用状态与基础微调（全主题通用）：
+   确保禁用按钮“一看就是灰的不可点击”，不再保留高亮渐变色误导用户
+   ============================================================ */
+.bt-btn:disabled,
+.bt-btn[disabled] {
+  opacity: 1 !important;
+  cursor: not-allowed !important;
+  transform: none !important;
+  box-shadow: none !important;
+  background: var(--bt-btn-disabled-bg, #e2e8f0) !important;
+  color: var(--bt-btn-disabled-text, #94a3b8) !important;
+  border-color: var(--bt-btn-disabled-border, #cbd5e1) !important;
+  filter: grayscale(0.45);
+}
+
+.bt-btn:disabled svg,
+.bt-btn[disabled] svg {
+  opacity: 0.7;
+}
+
+.bt-seg__item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bt-input:disabled,
+.bt-textarea:disabled,
+.bt-select:disabled {
+  cursor: not-allowed !important;
+  background: var(--bt-bg-subtle) !important;
+  color: var(--bt-text-4) !important;
+  border-color: var(--bt-border) !important;
+  opacity: 0.85;
+}
+
+/* 彻底杜绝按钮文字与 select 选项长文案撑出容器 */
+.bt-select,
+.bt-input,
+.bt-textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.bt-field {
+  min-width: 0;
+}
+
+/* ============================================================
+   主题 2 · Toy Studio（潮玩积木工坊 · 完全重构）
+   ------------------------------------------------------------
+   彻底解决旧版刺眼柠檬黄、厚重黑框、9px 模糊压缩字、数据难读问题：
+   - 画布：暖白手账纸 #f6f3eb（柔和低对比，数据卡与图表一眼突出）
+   - 卡片：纯白哑光 #ffffff + 1.5px 柔墨边线 + 轻巧实体积木底座阴影
+   - 配色：钴蓝主色 #2563eb / 橘橙点缀 #ea580c / 翡翠绿 #059669 / 琥珀金 #d97706
+   - 排版：清晰正文字号 + 等宽对齐数字 tnum + 高对比墨色文字
+   ============================================================ */
+html[data-theme='toy'] {
+  color-scheme: light;
+
+  --bt-bg-page: #f6f3eb;
+  --bt-bg-card: #ffffff;
+  --bt-bg-card-solid: #ffffff;
+  --bt-bg-subtle: #f2eee5;
+  --bt-bg-hover: #eae4d6;
+  --bt-bg-active: #e0ebff;
+  --bt-bg-input: #ffffff;
+
+  --bt-glass-border: #d5cfc0;
+  --bt-glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --bt-border: #dad4c5;
+  --bt-border-strong: #26324d;
+  --bt-hairline: #e5e0d4;
+
+  --bt-text-1: #0f172a;
+  --bt-text-2: #334155;
+  --bt-text-3: #475569;
+  --bt-text-4: #64748b;
+
+  --bt-brand-50: #eff6ff;
+  --bt-brand-100: #dbeafe;
+  --bt-brand-400: #3b82f6;
+  --bt-brand-500: #2563eb;
+  --bt-brand-600: #1d4ed8;
+  --bt-brand-700: #1e40af;
+  --bt-brand-gradient: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+  --bt-brand-gradient-soft: linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(234, 88, 12, 0.12));
+
+  --bt-accent-100: #ffedd5;
+  --bt-accent-500: #ea580c;
+  --bt-accent-600: #c2410c;
+
+  --bt-success-100: #d1fae5;
+  --bt-success-500: #059669;
+  --bt-success-600: #047857;
+  --bt-warning-100: #fef3c7;
+  --bt-warning-500: #d97706;
+  --bt-warning-600: #b45309;
+  --bt-danger-100: #fee2e2;
+  --bt-danger-500: #dc2626;
+  --bt-danger-600: #b91c1c;
+  --bt-info-100: #dbeafe;
+  --bt-info-600: #1d4ed8;
+
+  --bt-btn-disabled-bg: #e7e3d8;
+  --bt-btn-disabled-text: #8c887d;
+  --bt-btn-disabled-border: #d2ccb9;
+
+  --bt-font-xs: 12px;
+  --bt-font-sm: 13px;
+  --bt-radius-sm: 10px;
+  --bt-radius-md: 12px;
+  --bt-radius-lg: 16px;
+  --bt-radius-xl: 20px;
+
+  --bt-shadow-card: 0 3px 0 #ded8c8, 0 8px 18px -8px rgba(30, 41, 59, 0.08);
+  --bt-shadow-hover: 0 4px 0 #c9c1af, 0 12px 24px -8px rgba(37, 99, 235, 0.14);
+  --bt-shadow-dropdown: 0 4px 0 #d5cfc0, 0 14px 28px -8px rgba(15, 23, 42, 0.16);
+  --bt-shadow-modal: 0 6px 0 #cbc5b7, 0 24px 48px -12px rgba(15, 23, 42, 0.24);
+  --bt-shadow-glow-brand: 0 3px 0 #1e40af;
+}
+
+html[data-theme='toy'] body {
+  background: #f6f3eb;
+}
+
+html[data-theme='toy'] .bt-modal,
+html[data-theme='toy'] .bt-drawer,
+html[data-theme='toy'] .bt-pop-menu {
+  background: #ffffff !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1.5px solid #cbd5e1;
+}
+
+html[data-theme='toy'] .bt-card,
+html[data-theme='toy'] .app-sidebar,
+html[data-theme='toy'] .app-topbar,
+html[data-theme='toy'] .app-toast {
+  background: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1.5px solid #d5cfc0;
+}
+
+.bt-modal-mask {
+  background: rgba(15, 23, 42, 0.44);
+}
+
+html[data-theme='toy'] .bt-card:hover {
+  border-color: #94a3b8;
+}
+
+html[data-theme='toy'] .app-nav__item.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 0 #1e40af;
+}
+
+html[data-theme='toy'] .app-nav__item.is-active::before {
+  display: none;
+}
+
+html[data-theme='toy'] .app-nav__item.is-active .app-nav__badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+html[data-theme='toy'] .app-nav__item:hover:not(.is-active) {
+  background: #f1ede4;
+}
+
+html[data-theme='toy'] .app-side-foot,
+html[data-theme='toy'] .app-side-theme {
+  background: #f6f3eb;
+  border: 1.5px solid #dad4c5;
+}
+
+html[data-theme='toy'] .app-side-theme:hover {
+  background: #e0ebff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+html[data-theme='toy'] .bt-btn {
+  border-width: 1.5px;
+  font-weight: 600;
+}
+
+html[data-theme='toy'] .bt-btn--primary:not(:disabled) {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  box-shadow: 0 2px 0 #1e40af;
+}
+
+html[data-theme='toy'] .bt-btn--primary:not(:disabled):hover {
+  background: #1d4ed8;
+  box-shadow: 0 3px 0 #1e3a8a;
+}
+
+html[data-theme='toy'] .bt-btn--default:not(:disabled) {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #1e293b;
+  box-shadow: 0 2px 0 #e2e8f0;
+}
+
+html[data-theme='toy'] .bt-btn--default:not(:disabled):hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+html[data-theme='toy'] .bt-btn--danger:not(:disabled) {
+  background: #dc2626;
+  border-color: #b91c1c;
+  box-shadow: 0 2px 0 #991b1b;
+}
+
+html[data-theme='toy'] .kpi-card__label {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html[data-theme='toy'] .kpi-card__value {
+  color: #0f172a;
+  letter-spacing: -0.025em;
+}
+
+html[data-theme='toy'] .kpi-card__sub {
+  color: #475569;
+  font-size: 12px;
+}
+
+html[data-theme='toy'] .bt-input,
+html[data-theme='toy'] .bt-textarea,
+html[data-theme='toy'] .bt-select {
+  border-width: 1.5px;
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+html[data-theme='toy'] .bt-input:focus,
+html[data-theme='toy'] .bt-textarea:focus,
+html[data-theme='toy'] .bt-select:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+html[data-theme='toy'] .bt-seg {
+  background: #ebe6da;
+  border: 1.5px solid #d5cfc0;
+}
+
+html[data-theme='toy'] .bt-seg__item[aria-pressed='true'] {
+  background: #ffffff;
+  color: #1d4ed8;
+  box-shadow: 0 1px 0 #cbd5e1;
+}
+
+/* ============================================================
+   主题 3 · Obsidian Dark（极夜深空 · 护眼暗色皮肤）
+   ============================================================ */
+html[data-theme='midnight'] {
+  color-scheme: dark;
+
+  --bt-bg-page: #0b1120;
+  --bt-bg-card: rgba(19, 29, 49, 0.9);
+  --bt-bg-card-solid: #131d31;
+  --bt-bg-subtle: #182338;
+  --bt-bg-hover: rgba(51, 65, 95, 0.45);
+  --bt-bg-active: rgba(56, 189, 248, 0.16);
+  --bt-bg-input: #0f172a;
+
+  --bt-glass-border: rgba(148, 163, 184, 0.2);
+  --bt-glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --bt-border: rgba(148, 163, 184, 0.18);
+  --bt-border-strong: rgba(148, 163, 184, 0.36);
+  --bt-hairline: rgba(148, 163, 184, 0.1);
+
+  --bt-text-1: #f1f5f9;
+  --bt-text-2: #cbd5e1;
+  --bt-text-3: #94a3b8;
+  --bt-text-4: #64748b;
+
+  --bt-brand-50: rgba(56, 189, 248, 0.12);
+  --bt-brand-100: rgba(56, 189, 248, 0.22);
+  --bt-brand-400: #38bdf8;
+  --bt-brand-500: #0ea5e9;
+  --bt-brand-600: #38bdf8;
+  --bt-brand-700: #7dd3fc;
+  --bt-brand-gradient: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%);
+  --bt-brand-gradient-soft: linear-gradient(135deg, rgba(14, 165, 233, 0.18), rgba(99, 102, 241, 0.18));
+
+  --bt-accent-100: rgba(139, 92, 246, 0.22);
+  --bt-accent-500: #8b5cf6;
+  --bt-accent-600: #a78bfa;
+
+  --bt-success-100: rgba(16, 185, 129, 0.18);
+  --bt-success-500: #10b981;
+  --bt-success-600: #34d399;
+  --bt-warning-100: rgba(245, 158, 11, 0.18);
+  --bt-warning-500: #f59e0b;
+  --bt-warning-600: #fbbf24;
+  --bt-danger-100: rgba(239, 68, 68, 0.2);
+  --bt-danger-500: #ef4444;
+  --bt-danger-600: #f87171;
+  --bt-info-100: rgba(56, 189, 248, 0.18);
+  --bt-info-600: #38bdf8;
+
+  --bt-btn-disabled-bg: #1e293b;
+  --bt-btn-disabled-text: #64748b;
+  --bt-btn-disabled-border: #334155;
+
+  --bt-shadow-card: 0 8px 24px -8px rgba(2, 6, 23, 0.6);
+  --bt-shadow-hover: 0 14px 32px -8px rgba(14, 165, 233, 0.22);
+  --bt-shadow-dropdown: 0 16px 36px -6px rgba(2, 6, 23, 0.78);
+  --bt-shadow-modal: 0 24px 60px -12px rgba(2, 6, 23, 0.85);
+  --bt-shadow-glow-brand: 0 8px 22px -6px rgba(56, 189, 248, 0.35);
+}
+
+html[data-theme='midnight'] body {
+  background: #0b1120;
+  color: var(--bt-text-1);
+}
+
+html[data-theme='midnight'] .bt-modal,
+html[data-theme='midnight'] .bt-drawer,
+html[data-theme='midnight'] .bt-pop-menu {
+  background: #131d31 !important;
+  border-color: rgba(148, 163, 184, 0.24);
+  color: var(--bt-text-1);
+}
+
+html[data-theme='midnight'] .app-sidebar,
+html[data-theme='midnight'] .app-topbar,
+html[data-theme='midnight'] .bt-card,
+html[data-theme='midnight'] .app-toast {
+  background: rgba(19, 29, 49, 0.94);
+  border-color: rgba(148, 163, 184, 0.2);
+  color: var(--bt-text-1);
+}
+
+html[data-theme='midnight'] .app-nav__item:hover,
+html[data-theme='midnight'] .app-nav__item--action:hover {
+  background: rgba(51, 65, 95, 0.45);
+}
+
+html[data-theme='midnight'] .app-nav__item.is-active {
+  background: rgba(30, 41, 68, 0.96);
+  color: #38bdf8;
+  box-shadow: 0 4px 16px -4px rgba(14, 165, 233, 0.28);
+}
+
+html[data-theme='midnight'] .app-side-foot,
+html[data-theme='midnight'] .app-side-theme {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.2);
+  color: var(--bt-text-2);
+}
+
+html[data-theme='midnight'] .app-side-theme:hover {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+html[data-theme='midnight'] .bt-btn--default:not(:disabled) {
+  background: #1e293b;
+  color: var(--bt-text-1);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+html[data-theme='midnight'] .bt-btn--default:not(:disabled):hover {
+  background: #273549;
+}
+
+html[data-theme='midnight'] .bt-btn--ghost:not(:disabled):hover,
+html[data-theme='midnight'] .bt-modal__close:hover,
+html[data-theme='midnight'] .bt-pop-menu__item:not(:disabled):hover {
+  background: rgba(51, 65, 95, 0.55);
+  color: var(--bt-text-1);
+}
+
+html[data-theme='midnight'] .bt-select {
+  color-scheme: dark;
+}
+
+html[data-theme='midnight'] .bt-select option {
+  background: #0f172a;
+  color: #f1f5f9;
+}
+
+html[data-theme='midnight'] .bt-seg {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+html[data-theme='midnight'] .bt-seg__item[aria-pressed='true'] {
+  background: #1e293b;
+  color: #38bdf8;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme='midnight'] .bt-tag {
+  background: rgba(30, 41, 59, 0.88);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+html[data-theme='midnight'] .bt-table thead th {
+  background: rgba(15, 23, 42, 0.85);
+}
+
+html[data-theme='midnight'] .bt-progress,
+html[data-theme='midnight'] .node-res__track,
+html[data-theme='midnight'] .spark-empty {
+  background: rgba(51, 65, 95, 0.45);
+}
+
+/* ============================================================
+   全局表单 / 配置页溢出防呆与响应兜底（全主题通用）
+   ============================================================ */
+.page-head__actions,
+.bt-toolbar__actions,
+.bt-modal__foot,
+.bt-drawer__foot,
+.hub-btn-row,
+.ws-tabs {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.bt-modal__foot {
+  gap: 8px;
+}
+
+.bt-select {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bt-field > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bt-draft-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-radius: var(--bt-radius-md);
+  background: var(--bt-brand-50, rgba(14, 165, 233, 0.08));
+  border: 1px solid rgba(14, 165, 233, 0.25);
+  font-size: var(--bt-font-xs);
+  color: var(--bt-text-2);
+}
+
+@media (max-width: 720px) {
+  .server-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .server-row__actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px dashed var(--bt-hairline);
+  }
+  .bt-modal {
+    width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px);
+  }
+  .bt-drawer {
+    width: 100vw !important;
+    max-width: 100vw;
+  }
+}

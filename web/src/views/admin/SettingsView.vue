@@ -1,27 +1,69 @@
 <!-- 采集与展示设置（v2.0：玻璃卡分组 + 首屏分层淡入） -->
 <script setup>
-import { onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import AsyncProgress from '../../components/ui/AsyncProgress.vue'
 import StateError from '../../components/ui/StateError.vue'
 import StateSkeleton from '../../components/ui/StateSkeleton.vue'
 import { useAdminStore } from '../../stores/admin'
 import { useUiStore } from '../../stores/ui'
+import { snapshotJson } from '../../composables/useDraft'
 
 const admin = useAdminStore()
 const ui = useUiStore()
 
-onMounted(() => {
-  admin.loadSettings()
+const origSnap = ref('')
+const origData = ref(null)
+
+onMounted(async () => {
+  await admin.loadSettings()
+  if (admin.settings) {
+    origData.value = JSON.parse(snapshotJson(admin.settings) || 'null')
+    origSnap.value = snapshotJson(admin.settings)
+  }
 })
 
+watch(
+  () => admin.settings,
+  (s) => {
+    if (s && !origSnap.value) {
+      origData.value = JSON.parse(snapshotJson(s) || 'null')
+      origSnap.value = snapshotJson(s)
+    }
+  },
+)
+
+const isDirty = computed(() => {
+  if (!admin.settings || !origSnap.value) return false
+  return snapshotJson(admin.settings) !== origSnap.value
+})
+
+const valid = computed(() => {
+  const s = admin.settings
+  if (!s) return false
+  return Number(s.interval_s) >= 5 && Number(s.retention_days) >= 1 && Number(s.electric_price) >= 0
+})
+
+function resetChanges() {
+  if (!origData.value || !admin.settings) return
+  Object.assign(admin.settings, JSON.parse(JSON.stringify(origData.value)))
+  admin.settingsError = ''
+}
+
 async function save() {
-  if (!admin.settings) return
+  if (!admin.settings || !isDirty.value) return
   if (admin.settings.interval_s < 5) {
     admin.settingsError = '采集间隔不能小于 5 秒'
     return
   }
-  await admin.saveSettings()
-  if (!admin.settingsError) ui.notify('设置已保存')
+  await ui.withTask('保存系统采集与展示设置', async () => {
+    await admin.saveSettings()
+  })
+  if (!admin.settingsError) {
+    origData.value = JSON.parse(snapshotJson(admin.settings) || 'null')
+    origSnap.value = snapshotJson(admin.settings)
+    ui.notify('设置已保存', { tone: 'success' })
+  }
 }
 </script>
 
@@ -60,7 +102,7 @@ async function save() {
           <div class="bt-form-grid">
             <label class="bt-check span-2">
               <input v-model="admin.settings.show_power_public" type="checkbox" />
-              <span>公开页显示功耗数据（功率 / kWh / 走势；未暴露 RAPL 的机型自动显示"不可用"）</span>
+              <span>公开页显示功耗与用电数据（无功耗传感器的主机自动显示“不可用”）</span>
             </label>
             <label class="bt-check span-2">
               <input v-model="admin.settings.show_cost_public" type="checkbox" />
@@ -71,7 +113,7 @@ async function save() {
               <input v-model.number="admin.settings.electric_price" class="bt-input" type="number" min="0" max="99" step="0.01" />
             </label>
           </div>
-          <p class="sec-hint">功耗读数来自节点 RAPL 功率计（Intel 机型），整机功耗含电池校准的基础功耗。</p>
+          <p class="sec-hint">功耗来自服务器硬件电源传感器实时读数，含整机待机基础功耗。</p>
         </div>
       </section>
 
@@ -89,7 +131,7 @@ async function save() {
             </label>
             <label class="bt-check span-2">
               <input v-model="admin.settings.private_mode" type="checkbox" />
-              <span>完全私有模式（所有公开 API 要求登录）</span>
+              <span>完全私有模式（未登录访客无法查看任何监控页面）</span>
             </label>
           </div>
         </div>
@@ -100,9 +142,9 @@ async function save() {
         <div class="bt-card__body">
           <label class="bt-check">
             <input v-model="admin.settings.strict_host_key" type="checkbox" />
-            <span>Host Key 严格校验（指纹与首次记录不符即拒绝连接；关闭时仅记录 TOFU）</span>
+            <span>严格校验服务器指纹（指纹变化时自动拒绝连接；关闭时首次接入自动信任记录）</span>
           </label>
-          <p class="sec-hint">指纹在「节点管理 → 详情」中展示，建议核对后开启严格模式。</p>
+          <p class="sec-hint">服务器指纹可在「节点管理 → 详情」查看，确认无误后建议开启严格校验。</p>
         </div>
       </section>
 
@@ -112,10 +154,29 @@ async function save() {
         </div>
       </Transition>
 
+      <AsyncProgress
+        v-if="admin.settingsSaving"
+        :active="admin.settingsSaving"
+        title="正在保存系统配置并应用采集节奏"
+      />
+
       <div class="settings-save no-print">
-        <button class="bt-btn bt-btn--primary" type="button" :disabled="admin.settingsSaving" @click="save">
-          <AppIcon :name="admin.settingsSaved ? 'check' : 'sliders'" :class="{ 'is-spin': admin.settingsSaving }" aria-hidden="true" />
-          {{ admin.settingsSaved ? '已保存' : admin.settingsSaving ? '保存中…' : '保存设置' }}
+        <button
+          class="bt-btn bt-btn--ghost"
+          type="button"
+          :disabled="!isDirty || admin.settingsSaving"
+          @click="resetChanges"
+        >
+          还原更改
+        </button>
+        <button
+          class="bt-btn bt-btn--primary"
+          type="button"
+          :disabled="admin.settingsSaving || !isDirty || !valid"
+          @click="save"
+        >
+          <AppIcon :name="admin.settingsSaved && !isDirty ? 'check' : 'sliders'" :class="{ 'is-spin': admin.settingsSaving }" aria-hidden="true" />
+          {{ admin.settingsSaving ? '保存中…' : !isDirty ? '已是最新' : '保存设置' }}
         </button>
       </div>
     </template>

@@ -25,6 +25,7 @@ func (a *App) PublicSummary(c *gin.Context) {
 		"watts": sum["watts"], "measured_count": sum["measured_count"],
 		"month_kwh": sum["month_kwh"], "est_cost_month": sum["est_cost_month"],
 		"day_in_total": sum["day_in_total"], "day_out_total": sum["day_out_total"],
+		"interval_s": sum["interval_s"], "ts": sum["ts"],
 	})
 }
 
@@ -39,6 +40,52 @@ func (a *App) PublicServers(c *gin.Context) {
 		snap.Servers = []map[string]any{}
 	}
 	middleware.OK(c, snap.Servers)
+}
+
+// GET /api/v1/public/recent?limit=40 （总览曲线与卡片 sparkline 首屏真实回填）
+func (a *App) PublicRecent(c *gin.Context) {
+	if a.privateMode() && !a.loggedIn(c) {
+		middleware.AbortCode(c, http.StatusUnauthorized, 1002, "未登录或会话已过期")
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "40"))
+	if limit < 10 {
+		limit = 40
+	}
+	if limit > 120 {
+		limit = 120
+	}
+	settings, _ := a.DB.GetSettings()
+	intervalS := int64(10)
+	if v, err := strconv.ParseInt(settings["interval_s"], 10, 64); err == nil && v >= 5 {
+		intervalS = v
+	}
+	showPower := showPowerPublic(settings)
+	powFlag := "0"
+	if showPower {
+		powFlag = "1"
+	}
+	key := "r|" + itoa(int64(limit)) + "|" + itoa(intervalS) + "|" + powFlag
+	a.respondCached(c, key, func() (any, error) {
+		now := nowUnix()
+		window := intervalS * int64(limit) * 3
+		if window < 3600 {
+			window = 3600
+		}
+		rawMap, err := a.DB.RecentSamplesByServers(now-window, limit, showPower)
+		if err != nil {
+			return nil, err
+		}
+		servers := make(map[string]any, len(rawMap))
+		for sid, pts := range rawMap {
+			servers[itoa(sid)] = pts
+		}
+		return gin.H{
+			"interval_s": intervalS,
+			"ts":         now,
+			"servers":    servers,
+		}, nil
+	})
 }
 
 // GET /api/v1/public/servers/:id/history?range=1h|6h|24h|7d

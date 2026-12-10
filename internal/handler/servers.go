@@ -437,6 +437,9 @@ func (a *App) UpdateServer(c *gin.Context) {
 		middleware.AbortCode(c, http.StatusOK, 5000, "服务器内部错误")
 		return
 	}
+	if a.Coll != nil {
+		a.Coll.EvictSSH(id)
+	}
 	a.audit(a.actorOf(c), "server_update", "server:"+itoa(id), "编辑节点 "+srv.Name, ipOf(c))
 	middleware.OK(c, gin.H{"ok": true, "ssh_ready": sshReady(cred), "is_self": srv.IsSelf})
 }
@@ -471,6 +474,9 @@ func (a *App) DeleteServer(c *gin.Context) {
 	if err := a.DB.DeleteServer(id); err != nil {
 		middleware.AbortCode(c, http.StatusOK, 5000, "服务器内部错误")
 		return
+	}
+	if a.Coll != nil {
+		a.Coll.EvictSSH(id)
 	}
 	a.audit(a.actorOf(c), "server_delete", "server:"+itoa(id), "删除节点 "+srv.Name, ipOf(c))
 	middleware.OK(c, gin.H{"ok": true})
@@ -800,6 +806,9 @@ func (a *App) RotateServerKey(c *gin.Context) {
 	if err := a.DB.UpsertCredential(next); err != nil {
 		middleware.AbortCode(c, http.StatusOK, 5000, "服务器内部错误")
 		return
+	}
+	if a.Coll != nil {
+		a.Coll.EvictSSH(id)
 	}
 	a.audit(a.actorOf(c), "server_rotate_key", "server:"+itoa(id),
 		"节点 "+srv.Name+" 密钥自愈完成（密码已从面板移除）", ipOf(c))

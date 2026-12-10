@@ -73,13 +73,13 @@ async function submit() {
           </div>
         </Transition>
 
-        <button class="bt-btn bt-btn--primary bt-btn--block" type="submit" :disabled="busy">
+        <button class="bt-btn bt-btn--primary bt-btn--block" type="submit" :disabled="busy || !username.trim() || !password">
           <AppIcon v-if="busy" name="refresh" class="is-spin" aria-hidden="true" />
           {{ busy ? '请稍候…' : '登录' }}
         </button>
       </form>
 
-      <p class="auth-foot">密码以 Argon2id 哈希存储 · SSH 凭据 AES-256-GCM 加密 · 登录失败将限速封禁</p>
+      <p class="auth-foot">管理员会话受独立加密保护 · 连续验证失败将自动触发访问冷却</p>
     </div>
   </div>
 </template>

@@ -47,7 +47,7 @@ echo bt_proc=$(ls $bt_procdir 2>/dev/null | grep -c '^[0-9]')
 // 输出多行 key=value，面板侧按白名单键解析。
 // 网络段前缀的 bt_netbase/bt_sysnet/bt_procdir 可由环境变量覆盖：本机节点在容器内
 // 执行本脚本时注入宿主路径（见 RunCollectScript + localScriptEnv），远端节点用默认值。
-const collectScript = `echo bt_begin=1
+const collectCoreHeader = `echo bt_begin=1
 echo bt_up_s=$(cut -d. -f1 /proc/uptime 2>/dev/null)
 echo bt_load=$(cat /proc/loadavg 2>/dev/null)
 echo bt_cpu=$(grep '^cpu ' /proc/stat 2>/dev/null)
@@ -59,35 +59,11 @@ echo bt_swap_t=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null)
 echo bt_swap_f=$(awk '/^SwapFree:/{print $2}' /proc/meminfo 2>/dev/null)
 echo bt_disk=$(df -kP / 2>/dev/null | awk 'END{print $2":"$4}')
 echo bt_disks=$(df -kP -x tmpfs -x devtmpfs -x overlay 2>/dev/null | awk 'NR>1{print $6"|"$2"|"$4}' | tr '\n' ';')
-` + collectScriptNet + `bt_os_file=${BT_OS_RELEASE:-/etc/os-release}
-echo bt_os_name=$(grep '^NAME=' $bt_os_file 2>/dev/null | cut -d= -f2 | tr -d '"')
-echo bt_hostname=$(cat ${BT_HOSTNAME_FILE:-/etc/hostname} 2>/dev/null | head -1 || hostname 2>/dev/null || uname -n 2>/dev/null || true)
-echo bt_os_id=$(grep '^ID=' $bt_os_file 2>/dev/null | cut -d= -f2 | tr -d '"')
-echo bt_os_ver=$(grep '^VERSION_ID=' $bt_os_file 2>/dev/null | cut -d= -f2 | tr -d '"')
-echo bt_kernel=$(uname -r 2>/dev/null)
-echo bt_arch=$(uname -m 2>/dev/null)
-echo bt_cpu_model=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2-)
-echo bt_virt=$(systemd-detect-virt 2>/dev/null || echo unknown)
-# 公网 IP：6h 文件缓存（探测外呼慢且被墙环境常空转；缓存命中则零开销）
-pubip=""
-[ -r /tmp/.bt_pub_ip ] && read -r pubip ts < /tmp/.bt_pub_ip 2>/dev/null
-now_s=$(cut -d. -f1 /proc/uptime 2>/dev/null)
-case "$pubip$ts$now_s" in
-  *[!0-9\ ]*) pubip="" ;;
-esac
-if [ -z "$pubip" ] || [ -z "$ts" ] || [ -z "$now_s" ] || [ $((now_s - ts)) -gt 21600 ] 2>/dev/null; then
-  pubip=$(curl -sS -m 4 -4 https://ip.sb 2>/dev/null || curl -sS -m 4 -4 'https://ipwho.is/' 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
-  case "$pubip" in
-    [0-9]*.[0-9]*.[0-9]*.[0-9]*) echo "$pubip $now_s" > /tmp/.bt_pub_ip 2>/dev/null ;;
-    *) pubip="" ;;
-  esac
-fi
-echo bt_pub_ip=$pubip
-# RAPL：优先标准 sysfs 路径；容器内 Docker 默认 mask 了
-# /sys/devices/virtual/powercap（class 符号链接失效），故兜底挂载点 /powercap-ro
-# （compose 挂宿主 /sys/devices/virtual/powercap → 容器 /powercap-ro，
-#   域目录可能直接在其下、也可能深一层 intel-rapl/，两层都探测）
-rapl_base=""
+` + collectScriptNet
+
+// fastCollectTail 轻量高频增量段：省去 os-release/uname/cpuinfo model/systemd-detect-virt/外呼公网IP，
+// 仅保留变化型指标（功率/温度/频率/电池）以把目标机高频采样负载降到极低。
+const fastCollectTail = `rapl_base=""
 [ -e /sys/class/powercap/intel-rapl:0/energy_uj ] && rapl_base=/sys/class/powercap
 if [ -z "$rapl_base" ]; then
   for c in /powercap-ro /powercap-ro/intel-rapl; do
@@ -111,6 +87,34 @@ for p in /sys/class/power_supply/*; do
   echo bat:power_now=$(cat $p/power_now 2>/dev/null)
 done
 echo bt_end=1`
+
+const fastCollectScript = collectCoreHeader + fastCollectTail
+
+const collectScript = collectCoreHeader + `bt_os_file=${BT_OS_RELEASE:-/etc/os-release}
+echo bt_os_name=$(grep '^NAME=' $bt_os_file 2>/dev/null | cut -d= -f2 | tr -d '"')
+echo bt_hostname=$(cat ${BT_HOSTNAME_FILE:-/etc/hostname} 2>/dev/null | head -1 || hostname 2>/dev/null || uname -n 2>/dev/null || true)
+echo bt_os_id=$(grep '^ID=' $bt_os_file 2>/dev/null | cut -d= -f2 | tr -d '"')
+echo bt_os_ver=$(grep '^VERSION_ID=' $bt_os_file 2>/dev/null | cut -d= -f2 | tr -d '"')
+echo bt_kernel=$(uname -r 2>/dev/null)
+echo bt_arch=$(uname -m 2>/dev/null)
+echo bt_cpu_model=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2-)
+echo bt_virt=$(systemd-detect-virt 2>/dev/null || echo unknown)
+# 公网 IP：6h 文件缓存（探测外呼慢且被墙环境常空转；缓存命中则零开销）
+pubip=""
+[ -r /tmp/.bt_pub_ip ] && read -r pubip ts < /tmp/.bt_pub_ip 2>/dev/null
+now_s=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+case "$pubip$ts$now_s" in
+  *[!0-9\ ]*) pubip="" ;;
+esac
+if [ -z "$pubip" ] || [ -z "$ts" ] || [ -z "$now_s" ] || [ $((now_s - ts)) -gt 21600 ] 2>/dev/null; then
+  pubip=$(curl -sS -m 4 -4 https://ip.sb 2>/dev/null || curl -sS -m 4 -4 'https://ipwho.is/' 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+  case "$pubip" in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*) echo "$pubip $now_s" > /tmp/.bt_pub_ip 2>/dev/null ;;
+    *) pubip="" ;;
+  esac
+fi
+echo bt_pub_ip=$pubip
+` + fastCollectTail
 
 // RawSample 采集输出解析后的原始值（面板侧二次计算的输入）。
 type RawSample struct {
@@ -673,7 +677,16 @@ type DialResult struct {
 // DialAndCollect 建连、校验 host key、执行采集脚本并解析。
 // storedFP 为空 = TOFU 记录；strict=true 时指纹不匹配直接拒绝。
 func DialAndCollect(ctx context.Context, cred *SSHCred, storedFP string, strict bool) (*DialResult, error) {
-	res, err := sshx.RunScript(ctx, cred, storedFP, strict, collectScript)
+	return DialAndCollectPooled(ctx, nil, 0, cred, storedFP, strict, true)
+}
+
+// DialAndCollectPooled 支持持久连接池与轻量/全量分段采集。
+func DialAndCollectPooled(ctx context.Context, pool *sshx.Pool, serverID int64, cred *SSHCred, storedFP string, strict bool, full bool) (*DialResult, error) {
+	script := fastCollectScript
+	if full {
+		script = collectScript
+	}
+	res, err := pool.RunScript(ctx, serverID, cred, storedFP, strict, script)
 	if err != nil {
 		return nil, err
 	}

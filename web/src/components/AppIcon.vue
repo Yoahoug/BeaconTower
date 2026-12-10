@@ -217,6 +217,72 @@
       <path d="M5.2 13.2v-3.4a2.8 2.8 0 0 1 5.6 0v3.4" />
       <path d="M1.8 13.2h2.4M11.8 13.2h2.4" />
     </template>
+    <!-- 暂停 / 继续 -->
+    <template v-else-if="name === 'pause'">
+      <path d="M5.4 3.4v9.2M10.6 3.4v9.2" />
+    </template>
+    <template v-else-if="name === 'play'">
+      <path d="m4.8 3.2 8 4.8-8 4.8V3.2z" />
+    </template>
+    <!-- 更多操作（三点） -->
+    <template v-else-if="name === 'more'">
+      <circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none" />
+    </template>
+    <!-- 外部链接 -->
+    <template v-else-if="name === 'external'">
+      <path d="M9.6 2.6h3.8v3.8M13.4 2.6 7.4 8.6" />
+      <path d="M12.4 9v3.6a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V4.8a1.2 1.2 0 0 1 1.2-1.2H7" />
+    </template>
+    <!-- 复制 -->
+    <template v-else-if="name === 'copy'">
+      <rect x="5.4" y="5.4" width="8.4" height="8.4" rx="1.4" />
+      <path d="M3.2 10.6H2.8A1.2 1.2 0 0 1 1.6 9.4V2.8A1.2 1.2 0 0 1 2.8 1.6h6.6a1.2 1.2 0 0 1 1.2 1.2v.4" />
+    </template>
+    <!-- 锁定 / 解锁 -->
+    <template v-else-if="name === 'lock'">
+      <rect x="3" y="7.2" width="10" height="6.8" rx="1.6" />
+      <path d="M5.2 7.2V5a2.8 2.8 0 0 1 5.6 0v2.2" />
+    </template>
+    <template v-else-if="name === 'unlock'">
+      <rect x="3" y="7.2" width="10" height="6.8" rx="1.6" />
+      <path d="M5.2 7.2V5a2.8 2.8 0 0 1 5.4-1" />
+    </template>
+    <!-- 切换 / 迁移 -->
+    <template v-else-if="name === 'transfer'">
+      <path d="M2.6 5.4h10.8l-2.8-2.8M13.4 10.6H2.6l2.8 2.8" />
+    </template>
+    <!-- 终端 / 日志 -->
+    <template v-else-if="name === 'terminal'">
+      <rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.6" />
+      <path d="m4.4 6.2 2.2 1.8-2.2 1.8M7.8 9.8h3.6" />
+    </template>
+    <!-- 提示信息 -->
+    <template v-else-if="name === 'info'">
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="M8 7.4v4M8 5h.01" />
+    </template>
+    <!-- 网格 / 列表视图 -->
+    <template v-else-if="name === 'grid'">
+      <rect x="2" y="2" width="5" height="5" rx="1" />
+      <rect x="9" y="2" width="5" height="5" rx="1" />
+      <rect x="2" y="9" width="5" height="5" rx="1" />
+      <rect x="9" y="9" width="5" height="5" rx="1" />
+    </template>
+    <template v-else-if="name === 'list'">
+      <path d="M5.2 4.2h8.6M5.2 8h8.6M5.2 11.8h8.6" />
+      <circle cx="2.5" cy="4.2" r="0.8" fill="currentColor" stroke="none" />
+      <circle cx="2.5" cy="8" r="0.8" fill="currentColor" stroke="none" />
+      <circle cx="2.5" cy="11.8" r="0.8" fill="currentColor" stroke="none" />
+    </template>
+    <!-- 方向尖角 -->
+    <template v-else-if="name === 'chevron-down'">
+      <path d="m4.2 6.2 3.8 3.8 3.8-3.8" />
+    </template>
+    <template v-else-if="name === 'chevron-right'">
+      <path d="m6.2 4.2 3.8 3.8-3.8 3.8" />
+    </template>
   </svg>
 </template>
 

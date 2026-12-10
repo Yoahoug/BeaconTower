@@ -19,6 +19,14 @@ func (c *Collector) rebuildSnapshot() {
 	showCost := settings["show_cost_public"] != "false"
 	price := parsePrice(settings["electric_price"])
 	now := time.Now().Unix()
+	iv := c.interval.Load()
+	if iv < 5 {
+		iv = 5
+	}
+	staleAfter := iv * 3
+	if staleAfter < 60 {
+		staleAfter = 60
+	}
 
 	servers := []map[string]any{}
 	var upBps, downBps, watts float64
@@ -42,7 +50,11 @@ func (c *Collector) rebuildSnapshot() {
 		}
 		status := "offline"
 		var m map[string]any
-		if r.M != nil && r.M.Status == "online" && now-r.M.Ts < 60 {
+		var lastSeen int64
+		if r.M != nil {
+			lastSeen = r.M.Ts
+		}
+		if r.M != nil && r.M.Status == "online" && now-r.M.Ts < staleAfter {
 			status = "online"
 		}
 		prof := r.Prof
@@ -84,7 +96,7 @@ func (c *Collector) rebuildSnapshot() {
 			"id": s.ID, "name": s.Name, "region": s.Region,
 			"region_source": s.RegionSource, "tags": s.Tags,
 			"note_public": s.NotePublic, "status": status,
-			"is_self": s.IsSelf,
+			"is_self": s.IsSelf, "last_seen": lastSeen,
 			"profile": profile, "metrics": m,
 		}
 		// 今日流量（按日记录，实时聚合值；无记录为 null）
@@ -117,6 +129,7 @@ func (c *Collector) rebuildSnapshot() {
 		"watts": watts, "measured_count": measured,
 		"month_kwh": monthKwh, "est_cost_month": estCost,
 		"day_in_total": dayIn, "day_out_total": dayOut,
+		"interval_s": iv, "ts": now,
 	}
 	c.mu.Lock()
 	b, err := json.Marshal(servers)

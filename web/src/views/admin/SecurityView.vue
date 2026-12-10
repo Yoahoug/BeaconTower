@@ -1,7 +1,8 @@
 <!-- 安全与账号：改密 + 安全机制说明 -->
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import AsyncProgress from '../../components/ui/AsyncProgress.vue'
 import { authClient, passwordStrength } from '../../api/auth'
 import { useUiStore } from '../../stores/ui'
 
@@ -14,6 +15,9 @@ const error = ref('')
 const ok = ref(false)
 const busy = ref(false)
 const strength = ref({ ok: false })
+
+const mismatch = computed(() => !!(confirmPw.value && confirmPw.value !== newPw.value))
+const canSubmit = computed(() => !busy.value && oldPw.value.length > 0 && strength.value.ok && newPw.value === confirmPw.value)
 
 function onNewPw() {
   strength.value = passwordStrength(newPw.value)
@@ -55,15 +59,15 @@ async function submit() {
         <form class="bt-form-grid" @submit.prevent="submit">
           <label class="bt-field">
             <span class="bt-field__label">旧密码</span>
-            <input v-model="oldPw" class="bt-input" type="password" autocomplete="current-password" required />
+            <input v-model="oldPw" class="bt-input" type="password" autocomplete="current-password" :disabled="busy" required />
           </label>
           <label class="bt-field">
             <span class="bt-field__label">新密码</span>
-            <input v-model="newPw" class="bt-input" type="password" autocomplete="new-password" required @input="onNewPw" />
+            <input v-model="newPw" class="bt-input" type="password" autocomplete="new-password" :disabled="busy" required @input="onNewPw" />
           </label>
           <label class="bt-field">
             <span class="bt-field__label">确认新密码</span>
-            <input v-model="confirmPw" class="bt-input" type="password" autocomplete="new-password" required />
+            <input v-model="confirmPw" class="bt-input" type="password" autocomplete="new-password" :disabled="busy" required />
           </label>
           <div class="span-2 bt-pw-rules" aria-label="新密码强度">
             <span class="bt-pw-rule" :class="{ 'is-ok': strength.length }">至少 10 位</span>
@@ -82,8 +86,17 @@ async function submit() {
               <AppIcon name="check" aria-hidden="true" />密码已更新
             </div>
           </Transition>
+          <div v-if="mismatch" class="span-2 bt-alert bt-alert--error" role="alert">
+            <AppIcon name="warn" aria-hidden="true" />两次输入的新密码不一致
+          </div>
+          <AsyncProgress
+            v-if="busy"
+            :active="busy"
+            class="span-2"
+            title="正在安全更新登录密码"
+          />
           <div class="span-2">
-            <button class="bt-btn bt-btn--primary" type="submit" :disabled="busy">
+            <button class="bt-btn bt-btn--primary" type="submit" :disabled="!canSubmit">
               <AppIcon v-if="busy" name="refresh" class="is-spin" aria-hidden="true" />
               {{ busy ? '提交中…' : '更新密码' }}
             </button>
@@ -96,10 +109,10 @@ async function submit() {
       <div class="bt-card__head"><div id="sec-mech" class="bt-card__title">安全机制</div></div>
       <div class="bt-card__body">
         <ul class="bt-mech-list">
-          <li><AppIcon name="shield" aria-hidden="true" />SSH 凭据 AES-256-GCM 加密存储，主密钥独立于数据库</li>
-          <li><AppIcon name="shield" aria-hidden="true" />密码 Argon2id 哈希；会话 Cookie HttpOnly + SameSite=Strict + CSRF 双提交</li>
-          <li><AppIcon name="shield" aria-hidden="true" />登录失败递增封禁：5 分钟 → 15 分钟 → 1 小时 → 24 小时</li>
-          <li><AppIcon name="shield" aria-hidden="true" />采集命令内置白名单，架构上不提供任何远程命令执行入口</li>
+          <li><AppIcon name="shield" aria-hidden="true" />节点连接凭据全程密文存储，与业务库独立隔离</li>
+          <li><AppIcon name="shield" aria-hidden="true" />管理员密码与登录状态均经过高强度加密校验，严防恶意篡改或劫持</li>
+          <li><AppIcon name="shield" aria-hidden="true" />登录与改密连续失败触发递增冷却：5 分钟 → 15 分钟 → 1 小时 → 24 小时</li>
+          <li><AppIcon name="shield" aria-hidden="true" />服务器监控仅执行预设安全只读检查，保障远端主机安全</li>
         </ul>
       </div>
     </section>

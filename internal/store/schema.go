@@ -81,7 +81,7 @@ func Open(path string) (*DB, error) {
 func (db *DB) Close() error { return db.SQL.Close() }
 
 // 当前 schema 版本
-const schemaVersion = 14
+const schemaVersion = 15
 
 func (db *DB) migrate() error {
 	if _, err := db.SQL.Exec(`CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER NOT NULL)`); err != nil {
@@ -536,6 +536,53 @@ func applyMigration(sqlDB *sql.DB, v int) error {
 	case 14: // 流量口径标注：server_profile.net_ifaces 记录采集侧实际统计的网卡名
 		// （物理口列表或退化时的单接口），由前端展示，消除「与 1panel 全接口求和口径」的误解
 		return exec(`ALTER TABLE server_profile ADD COLUMN net_ifaces TEXT DEFAULT ''`)
+	case 15: // 安全巡检与推送预留模板（只读采集、SSH 爆破/异常登录汇总、加密推送渠道）
+		return exec(
+			`CREATE TABLE IF NOT EXISTS sec_status (
+				server_id INTEGER PRIMARY KEY REFERENCES server(id) ON DELETE CASCADE,
+				checked_at INTEGER DEFAULT 0,
+				ok INTEGER DEFAULT 0,
+				err TEXT DEFAULT '',
+				ssh_port INTEGER DEFAULT 22,
+				pw_auth TEXT DEFAULT 'unknown',
+				permit_root TEXT DEFAULT 'unknown',
+				fail2ban_active TEXT DEFAULT 'unknown',
+				fail2ban_banned INTEGER DEFAULT 0,
+				fail_count INTEGER DEFAULT 0,
+				maxstartups_drops INTEGER DEFAULT 0,
+				top_ips_json TEXT DEFAULT '[]',
+				recent_logins_json TEXT DEFAULT '[]'
+			)`,
+			`CREATE TABLE IF NOT EXISTS sec_alert (
+				id INTEGER PRIMARY KEY,
+				server_id INTEGER NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+				rule TEXT NOT NULL,
+				severity TEXT NOT NULL,
+				target TEXT NOT NULL,
+				observed TEXT DEFAULT '',
+				detail TEXT DEFAULT '',
+				evidence_json TEXT DEFAULT '[]',
+				status TEXT NOT NULL DEFAULT 'open',
+				first_seen INTEGER NOT NULL,
+				last_seen INTEGER NOT NULL,
+				count INTEGER NOT NULL DEFAULT 1
+			)`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_sec_alert_srv_rule_tgt ON sec_alert(server_id, rule, target)`,
+			`CREATE INDEX IF NOT EXISTS idx_sec_alert_status ON sec_alert(status, last_seen DESC)`,
+			`CREATE TABLE IF NOT EXISTS notify_channel (
+				id INTEGER PRIMARY KEY,
+				name TEXT NOT NULL,
+				kind TEXT NOT NULL,
+				enabled INTEGER DEFAULT 0,
+				config_enc BLOB,
+				config_mask TEXT DEFAULT '',
+				events_json TEXT DEFAULT '["ssh_bruteforce","ssh_unknown_login","ssh_maxstartups"]',
+				last_sent_at INTEGER DEFAULT 0,
+				last_error TEXT DEFAULT '',
+				created_at INTEGER NOT NULL,
+				updated_at INTEGER DEFAULT 0
+			)`,
+		)
 	}
 	return fmt.Errorf("unknown migration %d", v)
 }

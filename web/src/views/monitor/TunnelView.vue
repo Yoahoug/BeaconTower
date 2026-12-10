@@ -1,14 +1,13 @@
 <!-- ============================================================
-     穿透状态 · 游客版（v2.1）
-     数据源：GET /api/v1/public/frp（字段硬白名单，见 doc/13 §12）
-     只回答「今天走了多少流量、隧道通不通、在用的节点健不健康」；
-     账号画像、套餐余量、节点域名与隧道端点均不下发，公开页不得渲染。
+     穿透状态 · 访客只读（Sky Glass v3.0）
+     严格遵循 /api/v1/public/frp 白名单，不渲染敏感凭据、域或端点
      ============================================================ -->
 <script setup>
 import { computed, onMounted, onUnmounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useMonitorStore } from '../../stores/monitor'
 import TweenNumber from '../../components/ui/TweenNumber.vue'
+import StatusBadge from '../../components/ui/StatusBadge.vue'
 import StateEmpty from '../../components/ui/StateEmpty.vue'
 import StateError from '../../components/ui/StateError.vue'
 import StateSkeleton from '../../components/ui/StateSkeleton.vue'
@@ -21,21 +20,16 @@ const platforms = computed(() => monitor.frp?.platforms || [])
 const summary = computed(() => monitor.frp?.summary || {})
 const hasPlatform = computed(() => platforms.value.length > 0)
 
-// 节点负载阈值与 GaugeRing 共用一套（60 提示 / 85 告警）
 const LOAD_WARN = 60
 const LOAD_DANGER = 85
 
 const KIND_LABEL = { natfrp: 'Sakura', chmlfrp: 'ChmlFrp', cloudflared: 'Cloudflare' }
 const KIND_ICON = { natfrp: 'tunnel', chmlfrp: 'globe', cloudflared: 'shield' }
 
-// 连接数口径（conns_src）：platform=平台 API 值；local=面板在 frpc 所在节点
-// 数 socket（Sakura 平台 API 无连接数字段，doc/13 §1）；空=无数据（未同步或
-// 平台口径不适用——Cloudflare 是边缘转发模型，socket 计数无意义），显示「—」。
 const connsSupported = computed(() => platforms.value.some((p) => p.conns_src === 'local' || p.conns_src === 'platform'))
 
 function connsSub() {
-  if (!connsSupported.value) return '平台未提供 · 面板不可测'
-  return '活跃连接（面板节点实测）'
+  return connsSupported.value ? '活跃连接（面板实测或平台统计）' : '平台未提供 · 未挂载本地探测'
 }
 
 function kindLabel(kind) {
@@ -53,21 +47,15 @@ function loadPct(load) {
   return Math.min(100, Math.max(0, Math.round(Number(load) || 0)))
 }
 
-// 面板侧「上次同步」是 unix 秒；平台数据每 3 分钟回流一次，文案跟随 agoText
 function syncedText(at) {
   const ts = Number(at) || 0
   if (!ts) return '尚未同步'
   return `同步于 ${agoText(Math.max(0, Math.floor(Date.now() / 1000) - ts))}`
 }
 
-// ChmlFrp 的节点接口不报在线时长（恒 0）→ 不显示，避免出现「在线 0 天」
-function uptimeText(sec) {
-  const s = Number(sec) || 0
-  return s > 0 ? `在线 ${fmtUptime(s / 86400)}` : ''
-}
-
 function nodeSub(n) {
-  return uptimeText(n.uptime) || n.group || '节点'
+  const s = Number(n.uptime) || 0
+  return s > 0 ? `在线 ${fmtUptime(s / 86400)}` : n.group || '节点'
 }
 
 onMounted(() => monitor.startFrp())
@@ -79,9 +67,8 @@ onUnmounted(() => monitor.stopFrp())
     <div class="page-head">
       <div>
         <h1>内网穿透状态</h1>
-        <p class="page-head__desc">
-          Sakura / ChmlFrp / Cloudflare 隧道运行与在用节点健康度 · 每 60 秒刷新 ·
-          更新于 {{ agoText(monitor.secondsSinceUpdate) }}
+        <p class="page-head__desc tnum">
+          Sakura / ChmlFrp / Cloudflare 运行健康度与在用节点 · 每 60 秒自动更新
         </p>
       </div>
     </div>
@@ -96,31 +83,24 @@ onUnmounted(() => monitor.stopFrp())
         <RouterLink class="bt-btn bt-btn--primary bt-btn--sm" to="/admin/login">前往登录</RouterLink>
       </StateEmpty>
     </div>
-    <StateError
-      v-else-if="monitor.frpStatus === 'error'"
-      :message="monitor.frpError || '穿透数据加载失败'"
-      @retry="monitor.retryFrp()"
-    />
+    <StateError v-else-if="monitor.frpStatus === 'error'" :message="monitor.frpError || '穿透数据加载失败'" @retry="monitor.retryFrp()" />
 
     <div v-else-if="!hasPlatform" class="bt-card">
       <StateEmpty
         title="尚未接入穿透平台"
-        desc="管理员在「管理面板 → 内网穿透」绑定 Sakura、ChmlFrp 或 Cloudflare 账号后，这里会显示隧道与节点状态。"
+        desc="管理员在「管理面板 → 内网穿透」绑定平台后，此处展示公开汇总状态。"
         icon="tunnel"
       />
     </div>
 
     <template v-else>
-      <!-- KPI 玻璃条：首屏分层淡入（--i 0~3）+ 数字补间 -->
       <section class="kpi-strip tnum" aria-label="穿透关键指标">
         <div class="kpi-card kpi-card--success spot bt-enter" style="--i: 0" v-spotlight>
           <div class="kpi-card__label"><AppIcon name="calendar" aria-hidden="true" />今日流量消耗</div>
           <div class="kpi-card__value">
             <TweenNumber :value="summary.traffic_today || 0" :format="fmtBytes" />
           </div>
-          <div class="kpi-card__sub">
-            {{ summary.platform_total }} 个平台合计
-          </div>
+          <div class="kpi-card__sub">{{ summary.platform_total }} 个已接入平台</div>
         </div>
 
         <div
@@ -134,9 +114,7 @@ onUnmounted(() => monitor.stopFrp())
             <TweenNumber :value="summary.tunnel_online || 0" /><span class="unit"> / {{ summary.tunnel_total || 0 }}</span>
           </div>
           <div class="kpi-card__sub">
-            {{ summary.tunnel_total > summary.tunnel_online
-              ? `${summary.tunnel_total - summary.tunnel_online} 条离线`
-              : '全部在线' }}
+            {{ summary.tunnel_total > summary.tunnel_online ? `${summary.tunnel_total - summary.tunnel_online} 条离线` : '全部运行中' }}
           </div>
         </div>
 
@@ -150,7 +128,7 @@ onUnmounted(() => monitor.stopFrp())
           <div class="kpi-card__value">
             <TweenNumber :value="summary.node_online || 0" /><span class="unit"> / {{ summary.node_in_use || 0 }}</span>
           </div>
-          <div class="kpi-card__sub">隧道所落节点</div>
+          <div class="kpi-card__sub">隧道挂载节点健康率</div>
         </div>
 
         <div class="kpi-card kpi-card--warn spot bt-enter" style="--i: 3" v-spotlight>
@@ -163,7 +141,6 @@ onUnmounted(() => monitor.stopFrp())
         </div>
       </section>
 
-      <!-- 平台卡片：一张卡 = 一个平台的用量与在用节点 -->
       <section class="frp-grid" aria-label="各平台穿透状态">
         <article
           v-for="(p, i) in platforms"
@@ -178,14 +155,7 @@ onUnmounted(() => monitor.stopFrp())
             </div>
             <div class="frp-card__tags">
               <span class="bt-tag bt-tag--outline">{{ kindLabel(p.kind) }}</span>
-              <span class="bt-tag" :class="p.online ? 'bt-tag--success' : 'bt-tag--warning'">
-                <span
-                  class="pulse-dot"
-                  :class="{ 'pulse-dot--still': !p.online }"
-                  aria-hidden="true"
-                />
-                {{ p.online ? '同步正常' : '同步异常' }}
-              </span>
+              <StatusBadge :tone="p.online ? 'success' : 'warn'" :label="p.online ? '同步正常' : '同步异常'" :pulse="p.online" />
             </div>
           </div>
 
@@ -216,22 +186,13 @@ onUnmounted(() => monitor.stopFrp())
 
             <ul v-if="(p.nodes || []).length" class="frp-nodes">
               <li v-for="n in p.nodes" :key="n.name" class="frp-node" :class="{ 'is-off': !n.online }">
-                <span
-                  class="pulse-dot"
-                  :class="{ 'pulse-dot--still': !n.online }"
-                  aria-hidden="true"
-                />
+                <span class="pulse-dot" :class="{ 'pulse-dot--still': !n.online }" aria-hidden="true" />
                 <span class="frp-node__name">{{ n.name }}</span>
                 <span class="frp-node__meta">
                   <span v-if="!n.online" class="bt-text-warn">离线</span>
                   <template v-else>{{ nodeSub(n) }}</template>
                 </span>
-                <span
-                  class="frp-node__load tnum"
-                  :class="loadTone(n.load)"
-                  role="img"
-                  :aria-label="`节点负载 ${loadPct(n.load)}%`"
-                >
+                <span class="frp-node__load tnum" :class="loadTone(n.load)">
                   <span class="frp-node__bar" aria-hidden="true">
                     <i :style="{ width: `${loadPct(n.load)}%` }" />
                   </span>
@@ -240,7 +201,7 @@ onUnmounted(() => monitor.stopFrp())
               </li>
             </ul>
             <p v-else class="bt-text-muted frp-nodes__none">
-              该平台暂无隧道挂载节点（隧道建好后自动出现）。
+              暂无隧道挂载节点（隧道创建后自动显示）。
             </p>
           </div>
         </article>
@@ -255,69 +216,57 @@ onUnmounted(() => monitor.stopFrp())
   grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
   gap: var(--bt-space-4);
 }
-
 .frp-card__title {
   display: flex;
   align-items: center;
   gap: var(--bt-space-2);
 }
-
 .frp-card__title svg {
   width: 18px;
   height: 18px;
   color: var(--bt-brand-500);
 }
-
 .frp-card__tags {
   display: flex;
   align-items: center;
   gap: var(--bt-space-2);
 }
-
-/* 用量三栏：等宽数字对齐，窄屏自动换行 */
 .frp-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--bt-space-4);
-  padding-bottom: var(--bt-space-4);
-  border-bottom: var(--bt-hairline);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--bt-space-3);
+  padding: var(--bt-space-3);
+  border-radius: var(--bt-radius-md);
+  background: var(--bt-bg-subtle);
+  margin-bottom: var(--bt-space-4);
 }
-
 .frp-stat {
   display: flex;
   flex-direction: column;
-  gap: var(--bt-space-1);
-  min-width: 88px;
+  gap: 2px;
 }
-
 .frp-stat__label {
   font-size: var(--bt-font-xs);
   color: var(--bt-text-3);
 }
-
 .frp-stat__value {
-  font-size: var(--bt-font-xl);
+  font-size: var(--bt-font-lg);
   font-weight: var(--bt-weight-semibold);
-  letter-spacing: -0.01em;
+  color: var(--bt-text-1);
 }
-
 .frp-stat__unit {
   font-size: var(--bt-font-sm);
   font-weight: var(--bt-weight-normal);
   color: var(--bt-text-3);
 }
-
 .frp-nodes__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--bt-space-3);
-  margin: var(--bt-space-4) 0 var(--bt-space-2);
-  font-size: var(--bt-font-sm);
-  font-weight: var(--bt-weight-medium);
+  font-size: var(--bt-font-xs);
   color: var(--bt-text-2);
+  margin-bottom: var(--bt-space-2);
 }
-
 .frp-nodes {
   display: flex;
   flex-direction: column;
@@ -326,98 +275,67 @@ onUnmounted(() => monitor.stopFrp())
   padding: 0;
   list-style: none;
 }
-
 .frp-node {
   display: grid;
-  grid-template-columns: 8px 1fr auto auto;
+  grid-template-columns: 8px 1fr auto minmax(92px, 128px);
   align-items: center;
   gap: var(--bt-space-3);
   padding: var(--bt-space-2) var(--bt-space-3);
   border: 1.5px solid transparent;
   border-radius: var(--bt-radius-md);
   background: var(--bt-bg-subtle);
-  font-size: var(--bt-font-md);
+  font-size: var(--bt-font-sm);
 }
-
-/* 离线沿用 NodeCard 的语法：虚线描边 + 降饱和 + 明写「离线」文字（不只靠颜色） */
+.frp-node .pulse-dot { color: var(--bt-success-500); }
 .frp-node.is-off {
-  border: 1.5px dashed var(--bt-border-strong);
-  background: transparent;
+  opacity: 0.72;
+  border-style: dashed;
+  border-color: var(--bt-border);
 }
-
-.frp-node.is-off .frp-node__name,
-.frp-node.is-off .frp-node__load {
-  filter: saturate(0.15);
-  opacity: 0.6;
-}
-
+.frp-node.is-off .pulse-dot { color: var(--bt-text-4); }
 .frp-node__name {
   font-weight: var(--bt-weight-medium);
+  color: var(--bt-text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .frp-node__meta {
   font-size: var(--bt-font-xs);
   color: var(--bt-text-3);
-  white-space: nowrap;
 }
-
 .frp-node__load {
   display: flex;
   align-items: center;
   gap: var(--bt-space-2);
   font-size: var(--bt-font-xs);
   color: var(--bt-text-2);
-  white-space: nowrap;
+  justify-content: flex-end;
 }
-
 .frp-node__bar {
-  width: 56px;
-  height: 6px;
+  position: relative;
+  flex: 1;
+  height: 5px;
   border-radius: var(--bt-radius-pill);
-  background: var(--bt-bg-hover);
+  background: var(--bt-border);
   overflow: hidden;
 }
-
 .frp-node__bar i {
   display: block;
   height: 100%;
   border-radius: var(--bt-radius-pill);
-  background: var(--bt-brand-500);
-  transition: width var(--bt-duration-base) var(--bt-ease-out);
+  background: linear-gradient(90deg, var(--bt-success-500), var(--bt-brand-500));
+  transition: width 360ms var(--bt-ease-out);
 }
-
-.frp-node__load.is-warn .frp-node__bar i {
-  background: var(--bt-warning-500);
-}
-
-.frp-node__load.is-danger .frp-node__bar i {
-  background: var(--bt-danger-500);
-}
-
-.frp-node__load.is-danger {
-  color: var(--bt-danger-600);
-}
-
+.frp-node__load.is-warn .frp-node__bar i { background: var(--bt-warning-500); }
+.frp-node__load.is-danger .frp-node__bar i { background: var(--bt-danger-500); }
 .frp-nodes__none {
-  margin: var(--bt-space-2) 0 0;
+  margin: var(--bt-space-3) 0 0;
   font-size: var(--bt-font-sm);
 }
-
 @media (max-width: 720px) {
-  .frp-grid {
-    grid-template-columns: 1fr;
-  }
-
-  /* 窄屏把负载条压到第二行，避免节点名被挤成省略号 */
-  .frp-node {
-    grid-template-columns: 8px 1fr auto;
-  }
-
-  .frp-node__meta {
-    display: none;
-  }
+  .frp-grid { grid-template-columns: 1fr; }
+  .frp-node { grid-template-columns: 8px 1fr auto; }
+  .frp-node__load { grid-column: 2 / -1; justify-content: flex-start; }
 }
 </style>

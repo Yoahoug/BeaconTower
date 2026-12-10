@@ -12,6 +12,7 @@ import './styles/motion.css'
 import './styles/components.css'
 import './styles/layout.css'
 import './styles/views.css'
+import './styles/themes.css'
 
 const app = createApp(App)
 app.use(createPinia())

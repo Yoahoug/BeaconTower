@@ -6,8 +6,12 @@
      重开自动恢复；保存成功或手动"清空重填"后失效。
      ============================================================ -->
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import AppModal from '../../components/ui/AppModal.vue'
+import AsyncProgress from '../../components/ui/AsyncProgress.vue'
+import { useUiStore } from '../../stores/ui'
+import { snapshotJson } from '../../composables/useDraft'
 import { adminClient } from '../../api/admin'
 import { fmtWatts } from '../../utils/format'
 
@@ -19,27 +23,27 @@ const emit = defineEmits(['close', 'saved'])
 const isEdit = computed(() => !!props.server)
 const isSelf = computed(() => !!props.server?.is_self)
 
-// ---- 新增模式草稿缓存（sessionStorage：关标签页才清，误关弹窗可恢复）----
-const DRAFT_KEY = 'bt-server-draft'
+// ---- 草稿缓存（新增/编辑双模式均支持，误关弹窗可完整恢复）----
+const ui = useUiStore()
+const DRAFT_KEY = computed(() => (isEdit.value ? `bt-server-draft-edit-${props.server.id}` : 'bt-server-draft-add'))
 const restoredFromDraft = ref(false)
 
 function readDraft() {
   try {
-    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null')
+    return JSON.parse(sessionStorage.getItem(DRAFT_KEY.value) || 'null')
   } catch {
     return null
   }
 }
 
 function writeDraft() {
-  if (isEdit.value) return
   try {
     const { password: _pw, privateKey: _pk, passphrase: _pp, ...safe } = form.value
     // probe 剥离 panel_private_key：面板代管私钥只存在于当次试连响应内存里，
     // 绝不入草稿缓存（恢复草稿后需重新试连装机才能保存）
     const { panel_private_key: _ppk, ...safeProbe } = probe.value || {}
     sessionStorage.setItem(
-      DRAFT_KEY,
+      DRAFT_KEY.value,
       JSON.stringify({ form: safe, probe: probe.value ? safeProbe : null }),
     )
   } catch {
@@ -49,7 +53,7 @@ function writeDraft() {
 
 function clearDraft() {
   try {
-    sessionStorage.removeItem(DRAFT_KEY)
+    sessionStorage.removeItem(DRAFT_KEY.value)
   } catch {
     /* ignore */
   }
@@ -83,13 +87,16 @@ function draftForm() {
 }
 
 const form = ref(draftForm())
+const origFormSnap = ref(snapshotJson(form.value))
 
-// 新增模式下恢复草稿（sessionStorage 仅本标签页可见）
-const draft = !isEdit.value ? readDraft() : null
+// 新增与编辑模式均支持恢复未保存草稿
+const draft = readDraft()
 if (draft?.form && (draft.form.host || draft.form.name)) {
   Object.assign(form.value, draft.form)
   restoredFromDraft.value = true
 }
+
+const isDirty = computed(() => snapshotJson(form.value) !== origFormSnap.value)
 
 const probing = ref(false)
 const probe = ref(
@@ -141,23 +148,73 @@ watch(
   { deep: true },
 )
 
+const canProbe = computed(() => {
+  if (probing.value || saving.value) return false
+  if (!form.value.host.trim() || !form.value.sshUsername.trim()) return false
+  if (form.value.authType === 'auto' && !form.value.password) return false
+  if (form.value.authType === 'password' && !isEdit.value && !form.value.password) return false
+  if (form.value.authType === 'key' && !isEdit.value && !form.value.privateKey.trim()) return false
+  return true
+})
+
+const saveCheck = computed(() => {
+  if (saving.value || probing.value) return { ok: false, reason: '' }
+  if (!form.value.name.trim()) return { ok: false, reason: '请填写节点名称' }
+  const sshFilled = !isSelf.value || !!form.value.host.trim()
+  const auto = form.value.authType === 'auto'
+  const bootKey = probe.value?.bootstrap && probe.value?.panel_private_key
+  const bootKeyFresh =
+    bootKey &&
+    probe.value?._bootHost === form.value.host &&
+    Number(probe.value?._bootPort) === Number(form.value.port) &&
+    probe.value?._bootUser === form.value.sshUsername
+  if (sshFilled) {
+    if (!form.value.host.trim() || !form.value.sshUsername.trim()) {
+      return { ok: false, reason: '请填写 SSH 地址与用户名' }
+    }
+    const hadKey = !!props.server?.ssh?.has_key
+    if (auto && !bootKeyFresh && !hadKey) {
+      return { ok: false, reason: '请先「测试连接并安装密钥」完成引导' }
+    }
+    if (auto && !bootKeyFresh && hadKey && connChanged.value) {
+      return { ok: false, reason: '连接信息已变更，请重新测试安装密钥' }
+    }
+    if (!auto && !hadKey && form.value.authType === 'password' && !form.value.password && !isEdit.value) {
+      return { ok: false, reason: '请填写 SSH 密码' }
+    }
+    if (!auto && !hadKey && form.value.authType === 'key' && !form.value.privateKey.trim() && !isEdit.value) {
+      return { ok: false, reason: '请粘贴 SSH 私钥' }
+    }
+  }
+  const hasNewProbe = !!(probe.value && !probe.value.cached)
+  if (isEdit.value && !isDirty.value && !hasNewProbe) {
+    return { ok: false, reason: '尚未修改任何配置' }
+  }
+  return { ok: true, reason: '' }
+})
+
 async function runProbe() {
   probeError.value = ''
   probing.value = true
   try {
     const auto = form.value.authType === 'auto'
-    probe.value = await adminClient.testConnection({
-      host: form.value.host,
-      port: form.value.port,
-      username: form.value.sshUsername,
-      auth_type: auto ? 'password' : form.value.authType,
-      password: form.value.password || undefined,
-      private_key: form.value.privateKey || undefined,
-      passphrase: form.value.passphrase || undefined,
-      // 试连即装钥（v2.7）：面板生成密钥装机并验证，密码只作一次性引导
-      bootstrap_key: auto,
-      server_id: props.server?.id || 0,
-    })
+    probe.value = await ui.withTask(
+      auto ? 'SSH 试连并部署面板私钥' : 'SSH 试连并采集硬件画像',
+      () =>
+        adminClient.testConnection({
+          host: form.value.host,
+          port: form.value.port,
+          username: form.value.sshUsername,
+          auth_type: auto ? 'password' : form.value.authType,
+          password: form.value.password || undefined,
+          private_key: form.value.privateKey || undefined,
+          passphrase: form.value.passphrase || undefined,
+          // 试连即装钥（v2.7）：面板生成密钥装机并验证，密码只作一次性引导
+          bootstrap_key: auto,
+          server_id: props.server?.id || 0,
+        }),
+      '正在连接远端主机采集系统规格、硬盘与功耗信息…',
+    )
     // 记录引导时的连接信息：保存时校验私钥装到的是同一台机器
     if (probe.value) {
       probe.value._bootHost = form.value.host
@@ -207,41 +264,43 @@ async function save() {
   }
   saving.value = true
   try {
-    const payload = {
-      name: form.value.name,
-      region: form.value.region,
-      tags: form.value.tagsText.split(/[,，]/).map((t) => t.trim()).filter(Boolean),
-      note_public: form.value.note_public,
-      note_private: form.value.note_private,
-      hidden: form.value.hidden,
-    }
-    if (!isSelf.value || form.value.host) {
-      payload.ssh = {
-        host: form.value.host,
-        port: Number(form.value.port) || 22,
-        username: form.value.sshUsername,
-        // auto 模式落库为 key（面板自管密钥）；带 panel_private_key 时后端归一
-        auth_type: auto ? 'key' : form.value.authType,
-        password: auto || form.value.authType !== 'password' ? undefined : form.value.password || undefined,
-        private_key: auto ? undefined : form.value.privateKey || undefined,
-        passphrase: auto ? undefined : form.value.passphrase || undefined,
-        // 试连 bootstrap 生成的面板私钥原样带回（不经浏览器暂存）；
-        // 引导过期（改过连接信息）时不得携带，后端硬校验会拒绝 key+无私钥
-        panel_private_key: auto && bootKeyFresh ? probe.value.panel_private_key : undefined,
+    await ui.withTask(isEdit.value ? '保存服务器节点配置' : '添加服务器节点并启动采集', async () => {
+      const payload = {
+        name: form.value.name,
+        region: form.value.region,
+        tags: form.value.tagsText.split(/[,，]/).map((t) => t.trim()).filter(Boolean),
+        note_public: form.value.note_public,
+        note_private: form.value.note_private,
+        hidden: form.value.hidden,
       }
-      payload.probe = probe.value && !probe.value.cached ? { ...probe.value, panel_private_key: undefined } : null
-    }
-    if (isEdit.value) {
-      await adminClient.updateServer(props.server.id, payload)
-      if (form.value.baseLoadW > 0 && props.server.power?.rapl) {
-        await adminClient.recalibratePower(props.server.id, Number(form.value.baseLoadW))
+      if (!isSelf.value || form.value.host) {
+        payload.ssh = {
+          host: form.value.host,
+          port: Number(form.value.port) || 22,
+          username: form.value.sshUsername,
+          // auto 模式落库为 key（面板自管密钥）；带 panel_private_key 时后端归一
+          auth_type: auto ? 'key' : form.value.authType,
+          password: auto || form.value.authType !== 'password' ? undefined : form.value.password || undefined,
+          private_key: auto ? undefined : form.value.privateKey || undefined,
+          passphrase: auto ? undefined : form.value.passphrase || undefined,
+          // 试连 bootstrap 生成的面板私钥原样带回（不经浏览器暂存）；
+          // 引导过期（改过连接信息）时不得携带，后端硬校验会拒绝 key+无私钥
+          panel_private_key: auto && bootKeyFresh ? probe.value.panel_private_key : undefined,
+        }
+        payload.probe = probe.value && !probe.value.cached ? { ...probe.value, panel_private_key: undefined } : null
       }
-    } else {
-      const { id } = await adminClient.createServer(payload)
-      if (form.value.baseLoadW > 0 && probe.value?.profile?.power?.rapl) {
-        await adminClient.recalibratePower(id, Number(form.value.baseLoadW))
+      if (isEdit.value) {
+        await adminClient.updateServer(props.server.id, payload)
+        if (form.value.baseLoadW > 0 && props.server.power?.rapl) {
+          await adminClient.recalibratePower(props.server.id, Number(form.value.baseLoadW))
+        }
+      } else {
+        const { id } = await adminClient.createServer(payload)
+        if (form.value.baseLoadW > 0 && probe.value?.profile?.power?.rapl) {
+          await adminClient.recalibratePower(id, Number(form.value.baseLoadW))
+        }
       }
-    }
+    })
     clearDraft()
     emit('saved')
   } catch (e) {
@@ -251,13 +310,10 @@ async function save() {
   }
 }
 
-function onKey(e) {
-  if (e.key === 'Escape') emit('close')
-}
-
 function resetForm() {
   const keep = form.value.authType
   form.value = { ...draftForm(), authType: keep }
+  origFormSnap.value = snapshotJson(form.value)
   probe.value = null
   probeError.value = ''
   saveError.value = ''
@@ -265,31 +321,21 @@ function resetForm() {
 }
 
 onMounted(() => {
-  window.addEventListener('keydown', onKey)
   firstInput.value?.focus()
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', onKey)
 })
 </script>
 
 <template>
-  <div class="bt-modal-mask" @click.self="emit('close')">
-    <div
-      class="bt-modal bt-modal--lg"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="server-editor-title"
-    >
-      <div class="bt-modal__head">
-        <div id="server-editor-title" class="bt-modal__title">
-          {{ isEdit ? `编辑节点 · ${server.name}` : '添加节点' }}
-        </div>
-        <button class="bt-btn bt-btn--ghost bt-btn--sm" type="button" @click="emit('close')">关闭</button>
-      </div>
-
-      <div class="bt-modal__body">
+  <AppModal
+    :open="true"
+    size="lg"
+    :title="isEdit ? `编辑节点 · ${server.name}` : '添加节点'"
+    :closable="!saving && !probing"
+    :dirty="isDirty"
+    :draft-saved="true"
+    @close="emit('close')"
+  >
+    <div class="bt-form-stack">
         <div v-if="isSelf" class="bt-alert bt-alert--info" style="margin-bottom: 16px" role="note">
           <AppIcon name="check" aria-hidden="true" />
           本机节点：面板所在服务器，采集走本地进程（不依赖 SSH），不可删除。
@@ -338,7 +384,7 @@ onUnmounted(() => {
             SSH 连接<span v-if="isSelf"> · 宿主（用于本机入网）</span>
           </h4>
           <p class="bt-text-muted" style="font-size: 12px; margin-bottom: 12px">
-            凭据加密存储，读取接口永不回显；编辑时留空 = 保留原值
+            密码与密钥全程加密保存；再次编辑时留空即保持不变
           </p>
           <div class="bt-form-grid">
             <label class="bt-field">
@@ -354,7 +400,7 @@ onUnmounted(() => {
               <input v-model="form.sshUsername" class="bt-input" type="text" placeholder="root" />
             </label>
             <div class="bt-field">
-              <span class="bt-field__label" id="auth-type-label">认证方式</span>
+              <span class="bt-field__label">认证方式</span>
               <div class="bt-seg" role="group" aria-labelledby="auth-type-label">
                 <button type="button" class="bt-seg__item" :aria-pressed="form.authType === 'auto'" @click="form.authType = 'auto'">自动密钥</button>
                 <button type="button" class="bt-seg__item" :aria-pressed="form.authType === 'password'" @click="form.authType = 'password'">密码</button>
@@ -394,9 +440,9 @@ onUnmounted(() => {
           </div>
 
           <div style="display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap">
-            <button class="bt-btn bt-btn--default" type="button" :disabled="probing || !form.host || !form.sshUsername || (form.authType === 'auto' && !form.password)" @click="runProbe">
+            <button class="bt-btn bt-btn--default" type="button" :disabled="!canProbe" @click="runProbe">
               <AppIcon name="refresh" :class="{ 'is-spin': probing }" aria-hidden="true" />
-              {{ probing ? '正在连接…' : form.authType === 'auto' ? '测试连接并安装密钥' : '测试连接并回读画像' }}
+              {{ probing ? '正在连接…' : form.authType === 'auto' ? '测试连接并安装密钥' : '测试连接并读取配置信息' }}
             </button>
             <Transition name="page-sub">
               <span v-if="probeError" class="bt-text-danger" style="font-size: 12px" role="alert">
@@ -405,13 +451,21 @@ onUnmounted(() => {
             </Transition>
           </div>
 
+          <AsyncProgress
+            v-if="probing"
+            :active="probing"
+            :title="form.authType === 'auto' ? '正在自动部署安全密钥并验证连通性' : '正在检测服务器连接与硬件配置信息'"
+            stage="校验连通性、处理器 / 内存 / 网卡与功耗支持中…"
+            style="margin-top: 12px"
+          />
+
           <Transition name="page-sub">
             <div v-if="probe" class="bt-alert" :class="probe.cached ? 'bt-alert--info' : 'bt-alert--success'" style="margin-top: 12px; display: block">
               <div style="display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 8px">
                 <AppIcon name="check" aria-hidden="true" />
-                <span v-if="probe.cached">已保存的画像（修改连接信息后重新试连可刷新）</span>
-                <span v-else-if="probe.bootstrap">密钥已装到节点并验证通过 · 延迟 {{ probe.latency_ms }}ms · 保存后面板将以密钥登录（密码不存储）</span>
-                <span v-else>连接成功 · 延迟 {{ probe.latency_ms }}ms · 保存时将自动带入本次试连画像/指纹/地区</span>
+                <span v-if="probe.cached">已保存的服务器信息（修改连接信息后重新测试可刷新）</span>
+                <span v-else-if="probe.bootstrap">密钥已部署并验证通过 · 延迟 {{ probe.latency_ms }}ms · 保存后面板将以密钥登录（密码不保存）</span>
+                <span v-else>连接成功 · 延迟 {{ probe.latency_ms }}ms · 保存时将自动记录系统配置与指纹</span>
               </div>
               <dl class="bt-def-grid" style="padding-top: 0">
                 <div class="bt-def"><dt>主机名</dt><dd class="mono">{{ probe.profile.hostname }}</dd></div>
@@ -420,11 +474,11 @@ onUnmounted(() => {
                 <div class="bt-def"><dt>内存 / 磁盘</dt><dd>{{ (probe.profile.mem_total / 1024 ** 3).toFixed(0) }}G / {{ (probe.profile.disk_total / 1024 ** 3).toFixed(0) }}G</dd></div>
                 <div class="bt-def"><dt>虚拟化</dt><dd>{{ probe.profile.virt }}</dd></div>
                 <div class="bt-def"><dt>公网 IP（私有）</dt><dd class="mono">{{ probe.geo?.public_ip || '—' }}{{ probe.geo ? ` · ${probe.geo.country}` : '' }}</dd></div>
-                <div class="bt-def"><dt>Host Key 指纹</dt><dd class="mono">{{ probe.host_key_fp || '—' }}</dd></div>
+                <div class="bt-def"><dt>服务器指纹</dt><dd class="mono">{{ probe.host_key_fp || '—' }}</dd></div>
                 <div class="bt-def">
-                  <dt>功耗能力</dt>
+                  <dt>功耗监测</dt>
                   <dd :class="probe.profile.power?.rapl ? 'bt-text-ok' : 'bt-text-muted'">
-                    {{ probe.profile.power?.rapl ? `RAPL 可用 · 基础功耗 ${fmtWatts(probe.profile.power.base_load_w)}` : '未暴露 RAPL 功率计（AMD/虚拟机常见）' }}
+                    {{ probe.profile.power?.rapl ? `支持功耗监测 · 基础功耗 ${fmtWatts(probe.profile.power.base_load_w)}` : '暂无硬件功耗传感器（常见于虚拟机）' }}
                     {{ probe.profile.power?.battery ? ' · 含电池（可自动校准）' : '' }}
                   </dd>
                 </div>
@@ -452,20 +506,30 @@ onUnmounted(() => {
           </div>
         </section>
 
+        <AsyncProgress
+          v-if="saving"
+          :active="saving"
+          title="正在保存服务器配置并触发首次采集"
+          stage="加密凭据写入与节点状态同步中…"
+          style="margin-top: 12px"
+        />
+
         <Transition name="page-sub">
           <div v-if="saveError" class="bt-alert bt-alert--error" style="margin-top: 12px" role="alert">
             <AppIcon name="warn" aria-hidden="true" />{{ saveError }}
           </div>
         </Transition>
-      </div>
-
-      <div class="bt-modal__foot">
-        <button class="bt-btn bt-btn--ghost" type="button" @click="emit('close')">取消</button>
-        <button class="bt-btn bt-btn--primary" type="button" :disabled="saving" @click="save">
-          <AppIcon v-if="saving" name="refresh" class="is-spin" aria-hidden="true" />
-          {{ saving ? '保存中…' : isEdit ? '保存修改' : '保存并添加' }}
-        </button>
-      </div>
     </div>
-  </div>
+
+    <template #footer>
+      <span v-if="!saveCheck.ok && saveCheck.reason" class="bt-hint" style="margin-right: auto">
+        {{ saveCheck.reason }}
+      </span>
+      <button class="bt-btn bt-btn--ghost" type="button" :disabled="saving || probing" @click="emit('close')">取消</button>
+      <button class="bt-btn bt-btn--primary" type="button" :disabled="!saveCheck.ok" @click="save">
+        <AppIcon v-if="saving" name="refresh" class="is-spin" aria-hidden="true" />
+        {{ saving ? '保存中…' : isEdit ? '保存修改' : '保存并添加' }}
+      </button>
+    </template>
+  </AppModal>
 </template>

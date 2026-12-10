@@ -19,6 +19,7 @@ import (
 	"github.com/Yoahoug/BeaconTower/internal/handler"
 	"github.com/Yoahoug/BeaconTower/internal/middleware"
 	"github.com/Yoahoug/BeaconTower/internal/router"
+	"github.com/Yoahoug/BeaconTower/internal/sec"
 	"github.com/Yoahoug/BeaconTower/internal/store"
 	"github.com/Yoahoug/BeaconTower/internal/tasks"
 	"github.com/Yoahoug/BeaconTower/internal/wg"
@@ -27,15 +28,10 @@ import (
 //go:embed all:web/dist
 var classicDist embed.FS
 
-//go:embed all:web-toy/dist
-var toyDist embed.FS
+const appVersion = "v3.0.0"
 
-// 主题产物就绪位（doc/18）：embed 为空目录时 Sub 会失败，据此降级——
-// toy 缺失则整个静态托管进 dev 模式；classic 缺失则只上 toy。
-// go:embed 编译期要求目录存在：构建脚本 scripts/build.sh 会先跑两套前端；
-// 本地裸 go build 时把占位目录 web-toy/dist/.placeholder / web/dist/.placeholder
-// 一并提交在仓库兜底（占位会被真实构建产物覆盖）。
-var toyReady = true
+// 静态资源嵌入（所有主题统一由 web/dist 提供前端实现，scripts/build.sh 先构前端再 go build；
+// 本地裸 go build 依赖 web/dist/.placeholder 占位兜底）。
 var classicReady = true
 
 func main() {
@@ -63,14 +59,17 @@ func main() {
 	coll := collector.New(cfg, db, master)
 	blocker := middleware.NewLoginBlocker()
 	frpRunner := frp.NewRunner(db, master, cfg.ChmlfrpClientID)
+	secRunner := sec.NewRunner(db, master, coll.Pool())
 	app := &handler.App{
 		DB: db, Cfg: cfg, Coll: coll, Master: master,
-		WG:      wg.NewRunner(db, master),
-		FRP:     frpRunner,
-		Deploy:  frp.NewDeployer(db, master, frpRunner),
-		Blocker: blocker,
-		SetupRL: middleware.NewRateLimiter(5, time.Minute, 1006, "操作过于频繁，请稍后再试"),
-		LoginRL: middleware.NewRateLimiter(5, time.Minute, 1006, "操作过于频繁，请稍后再试"),
+		WG:         wg.NewRunner(db, master),
+		FRP:        frpRunner,
+		Deploy:     frp.NewDeployer(db, master, frpRunner),
+		Sec:        secRunner,
+		Blocker:    blocker,
+		SetupRL:    middleware.NewRateLimiter(5, time.Minute, 1006, "操作过于频繁，请稍后再试"),
+		LoginRL:    middleware.NewRateLimiter(5, time.Minute, 1006, "操作过于频繁，请稍后再试"),
+		PasswordRL: middleware.NewRateLimiter(5, 5*time.Minute, 1006, "改密验证过于频繁，请稍后再试"),
 	}
 	app.InitHistCache()
 
@@ -101,14 +100,16 @@ func main() {
 		log.Printf("[beacontower] 本机节点就绪 (id=%d)", id)
 	}
 
-	// 后台任务 + 采集器
+	// 后台任务 + 采集器 + 低频只读 SSH 安全巡检
 	taskStop := make(chan struct{})
 	tasks.Start(db, app.WG, app.FRP, taskStop, blocker)
 	coll.Start()
+	secRunner.Start()
+	defer secRunner.Stop()
 
-	engine := router.New(app, toyDist, toyReady, classicDist, classicReady)
+	engine := router.New(app, embed.FS{}, false, classicDist, classicReady)
 	addr := "0.0.0.0:" + cfg.Port
-	fmt.Printf("[beacontower] listening on %s (data=%s)\n", addr, cfg.DataDir)
+	fmt.Printf("[beacontower] %s listening on %s (data=%s)\n", appVersion, addr, cfg.DataDir)
 	// 公网暴露面收敛（doc/14 §5）：http.Server 显式超时取代 engine.Run 的零超时。
 	// SSE 是长连接，走 IdleTimeout + ConnContext；WriteTimeout 不能设（会掐断长连），
 	// 慢速攻击由 ReadHeaderTimeout（Slowloris）+ 请求体上限（MaxBytesReader）覆盖。

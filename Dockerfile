@@ -1,15 +1,5 @@
-# ---------- 阶段 1a：构建 toy 前端（/toy/ 主题） ----------
-FROM node:22-alpine AS frontend-toy
-WORKDIR /src/web-toy
-COPY web-toy/package.json web-toy/package-lock.json ./
-# npm 缓存挂 BuildKit cache：package-lock 不变时 npm ci 只从本地缓存解包，不走网络
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci --no-fund --no-audit --prefer-offline
-COPY web-toy/ ./
-RUN npm run build          # 产出 /src/web-toy/dist（vue-tsc && vite build）
-
-# ---------- 阶段 1b：构建 classic 前端（Sky Glass，默认主题，挂根路径） ----------
-FROM node:22-alpine AS frontend-classic
+# ---------- 阶段 1：构建统一多主题前端（web/dist，涵盖 Sky Glass / Toy Studio / Obsidian 等全部皮肤） ----------
+FROM node:22-alpine AS frontend
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
@@ -29,10 +19,8 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 COPY . .
-# 将两套前端产物拷入对应 dist 目录，供 main.go 的 //go:embed 打进二进制
-# （与 frontend-toy / frontend-classic 两个阶段并行、独立缓存层）
-COPY --from=frontend-toy /src/web-toy/dist ./web-toy/dist
-COPY --from=frontend-classic /src/web/dist ./web/dist
+# 将统一前端产物拷入 web/dist，供 main.go 的 //go:embed 打进二进制
+COPY --from=frontend /src/web/dist ./web/dist
 # 编译缓存挂 BuildKit cache：GOCACHE 跨构建保留已编译包，
 # 代码小改时 go build 从 ~25s 降到 ~5s（每次 import 变化才重编受影响包）
 # go build 也挂 /go/pkg/mod：download 与 build 分层后，改代码时 build 层

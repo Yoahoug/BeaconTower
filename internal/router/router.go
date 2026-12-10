@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -60,6 +61,7 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 		{
 			pub.GET("/summary", app.PublicSummary)
 			pub.GET("/servers", app.PublicServers)
+			pub.GET("/recent", app.PublicRecent)
 			pub.GET("/servers/:id/history", app.PublicHistory)
 			pub.GET("/servers/:id/traffic", app.PublicTraffic)
 			// SSE：先限单 IP 并发数再进 handler（doc/14 滥用面收敛），
@@ -70,7 +72,7 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 			// WG 组网摘要（doc/04 §1.6）：硬白名单，访客只看健康度与成员在线数
 			pub.GET("/wg", app.WGPublicSnapshot)
 		}
-		adm := api.Group("/admin")
+		adm := api.Group("/admin", middleware.NoStore())
 		{
 			adm.GET("/status", app.Status)
 			adm.POST("/setup", app.SetupRL.Middleware(), app.Setup)
@@ -78,7 +80,11 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 			adm.POST("/logout", middleware.RequireCSRF(), app.Logout)
 			auth := adm.Group("", middleware.RequireAuth(app.DB), middleware.RequireCSRF())
 			{
-				auth.POST("/password", app.ChangePassword)
+				pwGuard := func(c *gin.Context) { c.Next() }
+				if app.PasswordRL != nil {
+					pwGuard = app.PasswordRL.Middleware()
+				}
+				auth.POST("/password", pwGuard, app.ChangePassword)
 				auth.GET("/servers", app.ListServers)
 				auth.POST("/servers", app.CreateServer)
 				auth.PUT("/servers/:id", app.UpdateServer)
@@ -161,6 +167,16 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 				auth.POST("/frp/chmlfrp/device", app.FRPChmlfrpDeviceStart)
 				auth.GET("/frp/chmlfrp/device/:sid", app.FRPChmlfrpDevicePoll)
 				auth.DELETE("/frp/chmlfrp/device/:sid", app.FRPChmlfrpDeviceCancel)
+
+				// 安全巡检只读看板与推送渠道预留模板
+				auth.GET("/security/overview", app.SecurityOverview)
+				auth.PUT("/security/policy", app.SaveSecurityPolicy)
+				auth.POST("/security/patrol", app.RunSecurityPatrol)
+				auth.POST("/security/alerts/:id/ack", app.AckSecurityAlert)
+				auth.POST("/security/alerts/:id/resolve", app.ResolveSecurityAlert)
+				auth.POST("/notify/channels", app.CreateNotifyChannel)
+				auth.PUT("/notify/channels/:id", app.UpdateNotifyChannel)
+				auth.DELETE("/notify/channels/:id", app.DeleteNotifyChannel)
 			}
 		}
 	}
@@ -202,16 +218,8 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 	// 目标即默认主题或 ID 未知时清参落回默认主题，绝不形成重定向环。
 	// 302 带上 ?theme=<id>：目标主题的 boot 脚本据此写偏好（显式覆盖），
 	// 否则参数在跳转中丢失，偏好还是旧值时会被 boot 又弹回原主题。
+	// 所有主题共享统一构建 web/dist；?theme=<id> 由前端首帧无闪烁激活。
 	r.GET("/", func(c *gin.Context) {
-		if id := c.Query("theme"); id != "" {
-			if target, ok := byID[id]; ok && !target.isDefault {
-				// 保留其他查询参数（?theme=toy&from=...），只覆写 theme。
-				q := c.Request.URL.Query()
-				q.Set("theme", id)
-				c.Redirect(http.StatusFound, target.mountPath+"?"+q.Encode())
-				return
-			}
-		}
 		serveIndex(c, defaultTheme)
 	})
 
@@ -229,6 +237,14 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 	}
 	r.GET("/classic", legacyRedirect)
 	r.GET("/classic/*any", legacyRedirect)
+
+	// 兼容旧版 /toy 与 /toy/* 书签入口：保留子路径与查询参数并 302 到统一前端（?theme=toy）
+	r.GET("/toy", func(c *gin.Context) {
+		c.Redirect(http.StatusFound, toyRedirectLocation(c.Request.URL.Path, c.Request.URL.RawQuery))
+	})
+	r.GET("/toy/*any", func(c *gin.Context) {
+		c.Redirect(http.StatusFound, toyRedirectLocation(c.Request.URL.Path, c.Request.URL.RawQuery))
+	})
 
 	r.NoRoute(func(c *gin.Context) {
 		p := c.Request.URL.Path
@@ -262,23 +278,27 @@ func New(app *handler.App, toyDist embed.FS, toyReady bool, classicDist embed.FS
 	return r
 }
 
-// registerThemes 组装主题注册表；顺序即优先级，第一个是默认主题。
-// v2.9 起默认 = Sky Glass（classic，根路径），toy 作为第二主题挂 /toy/。
-func registerThemes(toyDist embed.FS, toyReady bool, classicDist embed.FS, classicReady bool) []*themeApp {
+// toyRedirectLocation 兼容旧版 /toy 与 /toy/* 书签入口，保留子路径与现有查询参数。
+func toyRedirectLocation(reqPath, rawQuery string) string {
+	rest := strings.TrimPrefix(reqPath, "/toy")
+	if rest == "" {
+		rest = "/"
+	}
+	q, _ := url.ParseQuery(rawQuery)
+	if q.Get("theme") == "" {
+		q.Set("theme", "toy")
+	}
+	return rest + "?" + q.Encode()
+}
+
+// registerThemes 组装主题注册表；多主题统一由 web/dist 提供前端实现，通过 CSS Token + 状态切换。
+func registerThemes(_ embed.FS, _ bool, classicDist embed.FS, classicReady bool) []*themeApp {
 	var themes []*themeApp
 	if classicReady {
 		if sub, err := fs.Sub(classicDist, "web/dist"); err == nil {
 			themes = append(themes, &themeApp{
 				id: "classic", mountPath: "/", fs: sub,
 				index: mustReadIndex(sub), isDefault: true,
-			})
-		}
-	}
-	if toyReady {
-		if sub, err := fs.Sub(toyDist, "web-toy/dist"); err == nil {
-			themes = append(themes, &themeApp{
-				id: "toy", mountPath: "/toy/", fs: sub,
-				index: mustReadIndex(sub),
 			})
 		}
 	}

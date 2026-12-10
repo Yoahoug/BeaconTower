@@ -114,7 +114,11 @@ async function submit() {
           </div>
         </Transition>
 
-        <button class="bt-btn bt-btn--primary bt-btn--block" type="submit" :disabled="busy">
+        <button
+          class="bt-btn bt-btn--primary bt-btn--block"
+          type="submit"
+          :disabled="busy || (step === 'form' ? username.trim().length < 3 || !strength.ok : !password2 || password !== password2)"
+        >
           <AppIcon v-if="busy" name="refresh" class="is-spin" aria-hidden="true" />
           {{ busy ? '请稍候…' : step === 'form' ? '下一步' : '完成初始化' }}
         </button>

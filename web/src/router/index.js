@@ -28,6 +28,7 @@ const ServersView = () => import('../views/admin/ServersView.vue')
 const MeshView = () => import('../views/admin/MeshView.vue')
 const FrpView = () => import('../views/admin/FrpView.vue')
 const SettingsView = () => import('../views/admin/SettingsView.vue')
+const SecPatrolView = () => import('../views/admin/SecPatrolView.vue')
 const SecurityView = () => import('../views/admin/SecurityView.vue')
 const AuditView = () => import('../views/admin/AuditView.vue')
 const LoginView = () => import('../views/admin/LoginView.vue')
@@ -112,6 +113,15 @@ const router = createRouter({
               meta: {
                 title: '内网穿透',
                 breadcrumb: [{ label: '总览', to: '/' }, { label: '管理面板' }, { label: '内网穿透' }],
+              },
+            },
+            {
+              path: 'patrol',
+              name: 'admin-patrol',
+              component: SecPatrolView,
+              meta: {
+                title: '安全巡检',
+                breadcrumb: [{ label: '总览', to: '/' }, { label: '管理面板' }, { label: '安全巡检' }],
               },
             },
             {

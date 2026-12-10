@@ -75,6 +75,16 @@ func SecurityHeaders() gin.HandlerFunc {
 	}
 }
 
+// NoStore 禁止浏览器或中间代理缓存管理端敏感响应。
+func NoStore() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		h.Set("Cache-Control", "no-store, no-cache, must-revalidate, private")
+		h.Set("Pragma", "no-cache")
+		c.Next()
+	}
+}
+
 // NewPublicRateLimiter 公开路由按来源 IP 的滑动窗口限速（doc/14）。
 // 与 setup/login 的限速同一实现；量级放宽到浏览器正常翻页远够用、
 // 脚本爬取被拖慢的水平。

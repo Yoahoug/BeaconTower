@@ -38,9 +38,9 @@ func getenv(key, def string) string {
 
 // Load 读取环境变量并做合法性收敛。
 func Load() *Config {
-	interval, err := strconv.Atoi(getenv("BEACON_COLLECT_INTERVAL", "10"))
+	interval, err := strconv.Atoi(getenv("BEACON_COLLECT_INTERVAL", "5"))
 	if err != nil || interval < 5 {
-		interval = 10
+		interval = 5
 	}
 	c := &Config{
 		Port:            getenv("BEACON_PORT", "8080"),

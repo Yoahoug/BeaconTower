@@ -1,205 +1,259 @@
-<!-- ============================================================
-     主题中心（v2.8 双主题架构，doc/18）：玻璃拟态风主题卡片弹窗
-     - 信息结构与 toy 的 ThemeSwitcherModal 对齐（同构 THEME 清单渲染）
-     - 入口在侧栏左下状态区，与 toy 侧栏主题坞对位
-     ============================================================ -->
 <script setup>
-import { THEMES, switchTheme } from '../theme'
+import { onMounted, onUnmounted, computed } from 'vue'
+import AppIcon from './AppIcon.vue'
+import { THEMES, currentThemeId, switchTheme } from '../theme'
+import { useUiStore } from '../stores/ui'
 
-defineProps({
+const props = defineProps({
   open: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close'])
+const ui = useUiStore()
 
-function onPick(t) {
-  if (!t.available || t.current) return
-  switchTheme(t)
+const activeId = computed(() => currentThemeId.value)
+
+function pick(t) {
+  if (t.id === activeId.value) {
+    emit('close')
+    return
+  }
+  switchTheme(t.id)
+  ui.notify(`已切换至「${t.name}」`)
+  emit('close')
 }
+
+function onKey(e) {
+  if (props.open && e.key === 'Escape') emit('close')
+}
+
+onMounted(() => window.addEventListener('keydown', onKey))
+onUnmounted(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <Transition name="modal">
-    <div v-if="open" class="theme-center-scrim" @click.self="emit('close')">
-      <div class="bt-card theme-center" role="dialog" aria-modal="true" aria-label="主题中心">
-        <header class="theme-center__head">
-          <div class="theme-center__title">
-            <span class="theme-center__icon" aria-hidden="true">🎨</span>
+  <Teleport to="body">
+    <Transition name="modal">
+      <div
+        v-if="open"
+        class="bt-modal-mask"
+        role="dialog"
+        aria-modal="true"
+        aria-label="主题切换中心"
+        @click.self="emit('close')"
+      >
+        <div class="bt-modal bt-modal--lg theme-modal">
+          <div class="bt-modal__head">
             <div>
-              <h3>视觉风格与主题中心</h3>
-              <p>自由切换您喜爱的操作界面风格</p>
+              <h3 class="bt-modal__title">外观与主题风格</h3>
+              <p class="bt-modal__head-sub">即时切换视觉风格，不刷新页面且保留当前编辑状态</p>
+            </div>
+            <button type="button" class="bt-modal__close" aria-label="关闭主题中心" @click="emit('close')">
+              <AppIcon name="close" />
+            </button>
+          </div>
+
+          <div class="bt-modal__body">
+            <div class="theme-grid">
+              <button
+                v-for="t in THEMES"
+                :key="t.id"
+                type="button"
+                class="theme-tile"
+                :class="{ 'is-active': t.id === activeId }"
+                @click="pick(t)"
+              >
+                <div class="theme-preview" :style="{ background: t.preview.bg, borderColor: t.preview.border }">
+                  <div class="theme-preview__side" :style="{ background: t.preview.sidebar, borderColor: t.preview.border }">
+                    <span class="theme-preview__dot" :style="{ background: t.preview.accent }" />
+                    <span class="theme-preview__line" :style="{ background: t.preview.accent }" />
+                    <span class="theme-preview__line is-muted" :style="{ background: t.preview.ink }" />
+                  </div>
+                  <div class="theme-preview__main">
+                    <div class="theme-preview__kpis">
+                      <span class="theme-preview__box" :style="{ background: t.preview.card, borderColor: t.preview.border }">
+                        <i :style="{ background: t.preview.accent }" />
+                      </span>
+                      <span class="theme-preview__box" :style="{ background: t.preview.card, borderColor: t.preview.border }">
+                        <i :style="{ background: t.preview.accent2 }" />
+                      </span>
+                    </div>
+                    <div class="theme-preview__chart" :style="{ background: t.preview.card, borderColor: t.preview.border }">
+                      <span class="theme-preview__wave" :style="{ background: `linear-gradient(90deg, ${t.preview.accent}, ${t.preview.accent2})` }" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="theme-tile__meta">
+                  <div class="theme-tile__head">
+                    <span class="theme-tile__name">{{ t.name }}</span>
+                    <span class="bt-tag" :class="t.id === activeId ? 'bt-tag--success' : 'bt-tag--outline'">
+                      {{ t.id === activeId ? '当前使用' : t.badge }}
+                    </span>
+                  </div>
+                  <p class="theme-tile__desc">{{ t.subtitle }}</p>
+                </div>
+              </button>
             </div>
           </div>
-          <button class="bt-btn bt-btn--ghost bt-btn--sm" type="button" aria-label="关闭" @click="emit('close')">✕</button>
-        </header>
 
-        <div class="theme-center__list">
-          <template v-for="t in THEMES" :key="t.id">
-            <button
-              v-if="t.available"
-              type="button"
-              class="theme-card"
-              :class="{ 'is-current': t.current }"
-              :aria-current="t.current ? 'true' : undefined"
-              @click="onPick(t)"
-            >
-              <span class="theme-card__icon" aria-hidden="true">{{ t.icon }}</span>
-              <span class="theme-card__body">
-                <span class="theme-card__name">
-                  {{ t.name }}
-                  <span class="bt-tag" :class="t.current ? 'bt-tag--success' : ''">{{ t.current ? '当前启用' : '一键切换' }}</span>
-                </span>
-                <span class="theme-card__desc">{{ t.desc }}</span>
-              </span>
-            </button>
-
-            <div v-else class="theme-card theme-card--soon" aria-disabled="true">
-              <span class="theme-card__icon" aria-hidden="true">{{ t.icon }}</span>
-              <span class="theme-card__body">
-                <span class="theme-card__name">
-                  {{ t.name }}
-                  <span class="bt-tag">即将推出</span>
-                </span>
-                <span class="theme-card__desc">{{ t.desc }}</span>
-              </span>
-            </div>
-          </template>
+          <div class="bt-modal__foot">
+            <span class="bt-hint" style="margin-right: auto">
+              选择将自动记住于本地浏览器（?theme= 参数同样支持直达）
+            </span>
+            <button type="button" class="bt-btn bt-btn--default bt-btn--sm" @click="emit('close')">完成</button>
+          </div>
         </div>
-
-        <footer class="theme-center__foot">
-          <span>切换记录已持久化至 LocalStorage</span>
-          <button class="bt-btn bt-btn--primary bt-btn--sm" type="button" @click="emit('close')">确定</button>
-        </footer>
       </div>
-    </div>
-  </Transition>
+    </Transition>
+  </Teleport>
 </template>
 
 <style scoped>
-.theme-center-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: rgba(30, 41, 59, 0.35);
-  backdrop-filter: blur(8px);
-}
-.theme-center {
-  width: min(30rem, 100%);
-  max-height: min(80vh, 40rem);
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-.theme-center__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 1.1rem 1.25rem 0.9rem;
-  border-bottom: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-}
-.theme-center__title {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-.theme-center__icon {
-  font-size: 1.5rem;
-}
-.theme-center__head h3 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-}
-.theme-center__head p {
-  margin: 0.15rem 0 0;
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-}
-.theme-center__list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0.9rem 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-.theme-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  width: 100%;
-  text-align: left;
-  padding: 0.85rem 0.95rem;
-  border-radius: 0.9rem;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
-  background: rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(10px);
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-}
-.theme-card:hover:not(.is-current):not(.theme-card--soon) {
-  background: rgba(255, 255, 255, 0.8);
-  transform: translateY(-1px);
-  box-shadow: 0 8px 24px rgba(56, 88, 233, 0.14);
-}
-.theme-card.is-current {
-  cursor: default;
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(224, 247, 254, 0.6);
-}
-.theme-card--soon {
-  opacity: 0.65;
-  cursor: default;
-  border-style: dashed;
-}
-.theme-card__icon {
-  font-size: 1.35rem;
-  line-height: 1;
-  padding: 0.45rem;
-  border-radius: 0.65rem;
-  background: rgba(232, 240, 253, 0.8);
-}
-.theme-card__body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-.theme-card__name {
-  font-weight: 700;
-  font-size: 0.85rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-.theme-card__desc {
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
-}
-.theme-center__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.85rem 1.25rem 1.05rem;
-  border-top: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--bt-space-3);
 }
 
-/* 复用全局 modal 转场（motion.css），无则淡入兜底 */
-.modal-enter-active,
-.modal-leave-active {
-  transition: opacity 0.18s ease;
+@media (max-width: 780px) {
+  .theme-grid {
+    grid-template-columns: 1fr;
+  }
 }
-.modal-enter-from,
-.modal-leave-to {
-  opacity: 0;
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bt-space-3);
+  padding: var(--bt-space-3);
+  border-radius: var(--bt-radius-md);
+  border: 1.5px solid var(--bt-border);
+  background: var(--bt-bg-subtle);
+  text-align: left;
+  cursor: pointer;
+  color: var(--bt-text-1);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.theme-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--bt-brand-500);
+  box-shadow: var(--bt-shadow-card);
+}
+
+.theme-tile.is-active {
+  border-color: var(--bt-brand-500);
+  background: var(--bt-bg-active);
+  box-shadow: var(--bt-shadow-glow-brand);
+}
+
+.theme-preview {
+  display: flex;
+  gap: 8px;
+  height: 92px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid;
+  overflow: hidden;
+}
+
+.theme-preview__side {
+  width: 28px;
+  border-radius: 6px;
+  border: 1px solid;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+}
+
+.theme-preview__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.theme-preview__line {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+}
+
+.theme-preview__line.is-muted {
+  opacity: 0.24;
+}
+
+.theme-preview__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theme-preview__kpis {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.theme-preview__box {
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid;
+  padding: 5px;
+  display: flex;
+  align-items: center;
+}
+
+.theme-preview__box i {
+  display: block;
+  width: 65%;
+  height: 4px;
+  border-radius: 99px;
+}
+
+.theme-preview__chart {
+  flex: 1;
+  border-radius: 6px;
+  border: 1px solid;
+  padding: 8px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.theme-preview__wave {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  opacity: 0.85;
+}
+
+.theme-tile__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.theme-tile__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.theme-tile__name {
+  font-size: var(--bt-font-sm);
+  font-weight: var(--bt-weight-semibold);
+  color: var(--bt-text-1);
+}
+
+.theme-tile__desc {
+  font-size: var(--bt-font-xs);
+  color: var(--bt-text-3);
+  line-height: 1.45;
 }
 </style>

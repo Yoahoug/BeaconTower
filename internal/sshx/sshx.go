@@ -16,14 +16,15 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
 const (
-	// DialTimeout 建连超时（与采集链路一致）。
-	DialTimeout = 8 * time.Second
+	// DialTimeout 建连超时（兼顾跨洋链路抖动并控制在采集超时期内）。
+	DialTimeout = 10 * time.Second
 	// MaxOutputLen 单次执行输出上限（与采集链路一致，防恶意输出撑爆内存）。
 	MaxOutputLen = 256 * 1024
 	// MaxPayloadLen PushFile 单文件上限（WG conf 量级远小于此）。
@@ -152,6 +153,7 @@ func (e *RemoteError) Error() string {
 // Conn 已建立的 SSH 连接，可连续多次 Run/PushFile（组网编排避免反复握手）。
 type Conn struct {
 	client    *ssh.Client
+	rawConn   net.Conn
 	HostKeyFP string
 	LatencyMs int64
 }
@@ -164,10 +166,17 @@ func (c *Conn) Latency() int64 { return c.LatencyMs }
 
 // Close 关闭连接。
 func (c *Conn) Close() error {
-	if c == nil || c.client == nil {
+	if c == nil {
 		return nil
 	}
-	return c.client.Close()
+	var err error
+	if c.client != nil {
+		err = c.client.Close()
+	}
+	if c.rawConn != nil {
+		_ = c.rawConn.Close()
+	}
+	return err
 }
 
 // Dial 建连并校验 host key。storedFP 为空 = TOFU 记录；strict=true 时指纹不匹配直接拒绝。
@@ -202,11 +211,27 @@ func Dial(ctx context.Context, cred *Cred, storedFP string, strict bool) (*Conn,
 	// 目标机 accept 后 stall（半开连接、tarpit、sshd 卡死）时 ssh.Dial 永久阻塞，
 	// dial goroutine + 异步回收 goroutine + 连接三者全部泄漏。自管 TCP 连接并设
 	// 整体 deadline 兜底，另以 ctx 联动关闭满足更紧的上层预算。
-	dconn, err := net.DialTimeout("tcp", addr, DialTimeout)
+	dialTimeout := DialTimeout
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem < dialTimeout {
+			dialTimeout = rem
+		}
+	}
+	if dialTimeout <= 0 {
+		return nil, fmt.Errorf("执行超时或已取消：%w", context.DeadlineExceeded)
+	}
+	dconn, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("执行超时或已取消：%w", cerr)
+		}
 		return nil, ClassifyErr(err)
 	}
-	_ = dconn.SetDeadline(start.Add(DialTimeout * 3)) // 握手整体上限（正常毫秒级，仅防 stall）
+	hsDeadline := start.Add(DialTimeout * 3)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(hsDeadline) {
+		hsDeadline = dl
+	}
+	_ = dconn.SetDeadline(hsDeadline) // 握手整体上限（正常毫秒级，仅防 stall）
 	handshakeDone := make(chan struct{})
 	go func() {
 		select {
@@ -219,15 +244,18 @@ func Dial(ctx context.Context, cred *Cred, storedFP string, strict bool) (*Conn,
 	close(handshakeDone)
 	if err != nil {
 		_ = dconn.Close()
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("执行超时或已取消：%w", cerr)
+		}
 		return nil, ClassifyErr(err)
 	}
-	_ = dconn.SetDeadline(time.Time{}) // 会话阶段解除限时（由调用方 ctx 管控）
+	_ = dconn.SetDeadline(time.Time{}) // 会话阶段按每次命令 ctx 单独限时（可复用连接）
 	client := ssh.NewClient(c, chans, reqs)
 	fp := ""
 	if presented != nil {
 		fp = FingerprintSHA256(presented)
 	}
-	return &Conn{client: client, HostKeyFP: fp, LatencyMs: time.Since(start).Milliseconds()}, nil
+	return &Conn{client: client, rawConn: dconn, HostKeyFP: fp, LatencyMs: time.Since(start).Milliseconds()}, nil
 }
 
 // Run 经 stdin 把脚本喂给远端 sh -s 执行，返回 stdout（上限 MaxOutputLen）。
@@ -308,26 +336,69 @@ func (c *Conn) run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, er
 }
 
 func (c *Conn) runBoth(ctx context.Context, cmd string, stdin io.Reader) (stdout, stderr []byte, err error) {
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, nil, fmt.Errorf("执行超时或已取消：%w", cerr)
+	}
+	// 全程联动 ctx 与底层 TCP socket：对端完成握手后若在 open session / exec 阶段
+	// 静默不回包（例如半死 sshd / 丢包链路），无此哨兵时 NewSession/sess.Start 会永久阻塞。
+	opDone := make(chan struct{})
+	watchDone := make(chan struct{})
+	var aborted atomic.Bool
+	if c.rawConn != nil {
+		if dl, ok := ctx.Deadline(); ok {
+			_ = c.rawConn.SetDeadline(dl)
+		}
+		defer func() {
+			if !aborted.Load() {
+				_ = c.rawConn.SetDeadline(time.Time{})
+			}
+		}()
+	}
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-ctx.Done():
+			aborted.Store(true)
+			if c.rawConn != nil {
+				_ = c.rawConn.Close()
+			} else if c.client != nil {
+				_ = c.client.Close()
+			}
+		case <-opDone:
+		}
+	}()
+	defer func() {
+		close(opDone)
+		<-watchDone
+	}()
+
+	ctxOrClassify := func(e error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("执行超时或已取消：%w", cerr)
+		}
+		return ClassifyErr(e)
+	}
+
 	sess, err := c.client.NewSession()
 	if err != nil {
-		return nil, nil, ClassifyErr(err)
+		return nil, nil, ctxOrClassify(err)
 	}
 	defer sess.Close()
 
 	stdinPipe, err := sess.StdinPipe()
 	if err != nil {
-		return nil, nil, ClassifyErr(err)
+		return nil, nil, ctxOrClassify(err)
 	}
 	stdoutPipe, err := sess.StdoutPipe()
 	if err != nil {
-		return nil, nil, ClassifyErr(err)
+		return nil, nil, ctxOrClassify(err)
 	}
 	stderrPipe, err := sess.StderrPipe()
 	if err != nil {
-		return nil, nil, ClassifyErr(err)
+		return nil, nil, ctxOrClassify(err)
 	}
 	if err := sess.Start(cmd); err != nil {
-		return nil, nil, ClassifyErr(err)
+		return nil, nil, ctxOrClassify(err)
 	}
 
 	// stdin：写完即关，远端 cat/sh 收到 EOF
@@ -349,11 +420,14 @@ func (c *Conn) runBoth(ctx context.Context, cmd string, stdin io.Reader) (stdout
 	select {
 	case <-ctx.Done():
 		_ = sess.Close() // 关通道使 Wait/拷贝 goroutine 退出
+		if c.rawConn != nil {
+			_ = c.rawConn.Close()
+		}
 		// Close 触发 Wait 返回依赖连接可写；半开连接下 Close 可能长时间
 		// 阻塞，同步等 waitCh 会把上层流程卡死，这里只等一小段。
 		select {
 		case <-waitCh:
-		case <-time.After(2 * time.Second):
+		case <-time.After(500 * time.Millisecond):
 		}
 		return nil, nil, fmt.Errorf("执行超时或已取消：%w", ctx.Err())
 	case werr := <-waitCh:
@@ -365,6 +439,9 @@ func (c *Conn) runBoth(ctx context.Context, cmd string, stdin io.Reader) (stdout
 			case <-copyDone:
 			case <-time.After(2 * time.Second):
 			}
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, nil, fmt.Errorf("执行超时或已取消：%w", cerr)
 		}
 		if werr != nil {
 			var ee *ssh.ExitError

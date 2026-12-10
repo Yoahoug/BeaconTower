@@ -54,9 +54,12 @@ export function normalizePoints(raw) {
 }
 
 export const monitorClient = {
+  summary: (signal) => withTimeout(http.get('/v1/public/summary', { signal })),
+  servers: (signal) => withTimeout(http.get('/v1/public/servers', { signal })),
+  recent: (limit = 40, signal) =>
+    withTimeout(http.get(`/v1/public/recent?limit=${limit}`, { signal })),
   history: (id, range = '1h', signal) =>
     withTimeout(http.get(`/v1/public/servers/${id}/history?range=${range}`, { signal })),
   traffic: (id, days = 30, signal) =>
     withTimeout(http.get(`/v1/public/servers/${id}/traffic?days=${days}`, { signal })),
-  servers: (signal) => withTimeout(http.get('/v1/public/servers', { signal })),
 }

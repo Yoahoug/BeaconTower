@@ -169,8 +169,15 @@ func (a *App) Logout(c *gin.Context) {
 	middleware.OK(c, gin.H{"ok": true})
 }
 
-// POST /api/v1/admin/password（改密：验旧密码 + 热更新 + 吊销其他会话）
+// POST /api/v1/admin/password（改密：限流 + 验旧密码 + 热更新 + 吊销其他会话）
 func (a *App) ChangePassword(c *gin.Context) {
+	ip := ipOf(c)
+	if a.Blocker != nil {
+		if blocked, _ := a.Blocker.Check(ip); blocked {
+			middleware.AbortCode(c, http.StatusTooManyRequests, 1006, "密码验证失败次数过多，请稍后再试")
+			return
+		}
+	}
 	var req struct {
 		OldPassword string `json:"old_password"`
 		NewPassword string `json:"new_password"`
@@ -181,8 +188,19 @@ func (a *App) ChangePassword(c *gin.Context) {
 	}
 	admin, _ := a.DB.GetAdmin()
 	if admin == nil || !crypto.VerifyPassword(req.OldPassword, admin.PasswordHash) {
+		if a.Blocker != nil {
+			a.Blocker.Fail(ip)
+		}
+		actor := "admin"
+		if admin != nil {
+			actor = admin.Username
+		}
+		a.audit(actor, "password_fail", "admin", "修改密码时旧密码校验失败", ip)
 		middleware.Fail(c, 1001, "参数错误：旧密码不正确")
 		return
+	}
+	if a.Blocker != nil {
+		a.Blocker.Success(ip)
 	}
 	if !passwordOK(req.NewPassword) {
 		middleware.Fail(c, 1001, "参数错误：新密码至少 10 位，须含大小写字母、数字与符号")
@@ -251,7 +269,10 @@ func forwardedHTTPS(c *gin.Context) bool {
 var trustedProxies []*net.IPNet
 
 func clearSessionCookie(c *gin.Context) {
-	c.SetCookie("bt_session", "", -1, "/", "", false, true)
+	secure := c.Request.TLS != nil || forwardedHTTPS(c)
+	c.SetSameSite(http.SameSiteStrictMode)
+	c.SetCookie("bt_session", "", -1, "/", "", secure, true)
+	c.SetCookie("bt_csrf", "", -1, "/", "", secure, false)
 }
 
 func ipOf(c *gin.Context) string {

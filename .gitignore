@@ -2,8 +2,6 @@
 node_modules/
 web/dist/*
 !web/dist/.placeholder
-web-toy/dist/*
-!web-toy/dist/.placeholder
 
 # 运行时数据（SQLite、密钥）——绝不入库
 data/
